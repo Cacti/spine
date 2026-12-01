@@ -74,7 +74,7 @@ jobs:
         run: |
           config="$RUNNER_TEMP/spine-test-client.cnf"
           umask 077
-          printf '[client]\nhost=127.0.0.1\nport=%s\nuser=root\n' "$TEST_DATABASE_PORT" > "$config"
+          printf '[client]\nhost=127.0.0.1\nport=%s\nuser=root\nskip-ssl\n' "$TEST_DATABASE_PORT" > "$config"
           SPINE_TEST_DB_CONFIG="$config" make integration-check
 
   flawfinder:
