@@ -67,13 +67,12 @@ jobs:
         with:
           persist-credentials: false
 
-      # The real Script Server tests bootstrap a complete Cacti maintenance tree.
-      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+      - name: Check out the Cacti Script Server for integration tests
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
           repository: Cacti/cacti
-          ref: 1.2.x
-          path: cacti-1.2
-          fetch-depth: 1
+          ref: 8d5f404ea5beed56d50c4533bae01e5d5f0db026
+          path: .cacti-test-source
           persist-credentials: false
 
       - name: Install build dependencies
@@ -128,15 +127,15 @@ jobs:
 
       - name: Test polling failures, partitions, and query budget
         env:
+          SPINE_TEST_CACTI_ROOT: ${{ github.workspace }}/.cacti-test-source
           TEST_DATABASE_PORT: ${{ job.services.database.ports['3306'] }}
-          SPINE_TEST_CACTI_ROOT: ${{ github.workspace }}/cacti-1.2
           SPINE_TEST_SNMPD: /usr/sbin/snmpd
           # fail rather than skip the cases this job provides for
           SPINE_TEST_REQUIRE: cacti,fault,snmpd
         run: |
           config="$RUNNER_TEMP/spine-test-client.cnf"
           umask 077
-          printf '[client]\nhost=127.0.0.1\nport=%s\nuser=root\n' "$TEST_DATABASE_PORT" > "$config"
+          printf '[client]\nhost=127.0.0.1\nport=%s\nuser=root\nssl=0\n' "$TEST_DATABASE_PORT" > "$config"
           SPINE_TEST_DB_CONFIG="$config" make integration-check
 
   flawfinder:
