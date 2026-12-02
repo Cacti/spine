@@ -826,6 +826,15 @@ class Polling(unittest.TestCase):
                 self.check_complete()
 
     @optional('cacti', os.environ.get('SPINE_TEST_CACTI_ROOT'), 'requires a complete upstream Cacti source tree')
+    def test_script_server_query_budget_across_devices(self):
+        self.seed(3, 10, host=1)
+        self.seed(17, 4, host=2)
+        command = str(self.cacti / 'scripts/ss_spine_regression.php') + ' ss_spine_regression '
+        self.sql("UPDATE poller_item SET action=2,arg1=CONCAT('" + command + "',local_data_id) WHERE host_id=2;")
+        self.run_spine()
+        self.check_complete(devices=2)
+
+    @optional('cacti', os.environ.get('SPINE_TEST_CACTI_ROOT'), 'requires a complete upstream Cacti source tree')
     def test_real_script_server_mixed_with_shell(self):
         self.seed(103, 10, multi=True)
         command = str(self.cacti / 'scripts/ss_spine_regression.php') + ' ss_spine_regression '
