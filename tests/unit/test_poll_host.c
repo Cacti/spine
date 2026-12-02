@@ -195,7 +195,10 @@ MYSQL_RES *__wrap_db_query(MYSQL *mysql, int type, const char *query) {
 	}
 	if (strstr(query, "SELECT SQL_NO_CACHE action") != NULL) {
 		if (fake.drop_leases) lose_leases();
+		/* devices are polled from several threads */
+		pthread_mutex_lock(&fake_lock);
 		snprintf(fake.item_query, sizeof(fake.item_query), "%s", query);
+		pthread_mutex_unlock(&fake_lock);
 		return (MYSQL_RES *) make_result(fake.item_count, ITEM_COLUMNS, item_cell);
 	}
 	capture(query);
@@ -396,10 +399,13 @@ void __wrap_snmp_get_multi(host_t *host, const target_t *items, snmp_oids_t *oid
 /* Every message poller.o logs is kept for the assertions instead of written. */
 int __wrap_spine_log(const char *format, ...) {
 	va_list args;
-	if (fake.log_count >= MAX_LOGS) return TRUE;
-	va_start(args, format);
-	vsnprintf(fake.logs[fake.log_count++], BUFSIZE, format, args);
-	va_end(args);
+	pthread_mutex_lock(&fake_lock);
+	if (fake.log_count < MAX_LOGS) {
+		va_start(args, format);
+		vsnprintf(fake.logs[fake.log_count++], BUFSIZE, format, args);
+		va_end(args);
+	}
+	pthread_mutex_unlock(&fake_lock);
 	return TRUE;
 }
 
