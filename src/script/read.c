@@ -96,7 +96,7 @@ char *php_read_response(int php_process, const char *command, int allow_restart,
 	 * a line and stalls must not hold this thread past the same deadline. */
 	read_deadline = spine_monotonic_time() + response_timeout;
 
-/* check to see which pipe talked and take action
+	/* check to see which pipe talked and take action
 	 * should only be the READ pipe */
 	for (;;) {
 		/* FD_SET on a descriptor at or past FD_SETSIZE writes outside fds, which is

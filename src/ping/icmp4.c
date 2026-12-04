@@ -229,8 +229,8 @@ int ping_icmp(const host_t *host, ping_t *ping) {
 
 				fromlen = sizeof(fromname);
 
-			/* wait for a response on the socket */
-			/* reinitialize fd_set -- select(2) clears bits in place on return */
+				/* wait for a response on the socket */
+				/* reinitialize fd_set -- select(2) clears bits in place on return */
 				for (;;) {
 					FD_ZERO(&socket_fds);
 					if (icmp_socket >= FD_SETSIZE) {
