@@ -53,11 +53,17 @@ extern int *debug_devices;
  * so every other test in this binary keeps hitting the real waitpid(). */
 static pid_t forced_waitpid_error_pid = -1;
 static int   forced_waitpid_error_errno = 0;
+/* When positive, only this many calls fail and later ones reach the real
+ * waitpid(); zero or less keeps the every-call behaviour described above. */
+static int forced_waitpid_error_count = 0;
+static int forced_waitpid_error_calls = 0;
 
 extern pid_t __real_waitpid(pid_t pid, int *status, int options);
 
 pid_t __wrap_waitpid(pid_t pid, int *status, int options) {
-	if (pid == forced_waitpid_error_pid) {
+	if (pid == forced_waitpid_error_pid &&
+		(forced_waitpid_error_count <= 0 || forced_waitpid_error_calls < forced_waitpid_error_count)) {
+		forced_waitpid_error_calls++;
 		errno = forced_waitpid_error_errno;
 		return -1;
 	}
@@ -1467,6 +1473,40 @@ static void test_reap_collects_an_exited_child(void **state) {
 	assert_int_equal(WEXITSTATUS(pstat), 3);
 }
 
+#ifdef SPINE_TEST_WRAP_WAITPID
+/* A signal can interrupt waitpid(). The reap retries within the same attempt
+ * instead of spending an attempt, and still collects the child's status. */
+static void test_reap_retries_an_interrupted_wait(void **state) {
+	int pstat = 0;
+	int result;
+	pid_t pid;
+
+	(void) state;
+
+	pid = fork();
+	assert_true(pid >= 0);
+
+	if (pid == 0) {
+		_exit(4);
+	}
+
+	forced_waitpid_error_pid = pid;
+	forced_waitpid_error_errno = EINTR;
+	forced_waitpid_error_count = 3;
+	forced_waitpid_error_calls = 0;
+
+	result = spine_reap_child_bounded(pid, &pstat, NFT_PCLOSE_SPIN_ATTEMPTS + 20);
+
+	forced_waitpid_error_pid = -1;
+	forced_waitpid_error_count = 0;
+
+	assert_int_equal(result, 0);
+	assert_int_equal(forced_waitpid_error_calls, 3);
+	assert_true(WIFEXITED(pstat));
+	assert_int_equal(WEXITSTATUS(pstat), 4);
+}
+#endif
+
 static void test_reap_reports_an_already_reaped_child(void **state) {
 	int pstat = 99;
 	int status;
@@ -1581,6 +1621,9 @@ int main(void) {
 		cmocka_unit_test(test_reap_requires_a_status_buffer),
 		cmocka_unit_test(test_reap_settles_into_the_long_interval_for_a_running_child),
 		cmocka_unit_test(test_reap_collects_an_exited_child),
+#ifdef SPINE_TEST_WRAP_WAITPID
+		cmocka_unit_test(test_reap_retries_an_interrupted_wait),
+#endif
 		cmocka_unit_test(test_reap_reports_an_already_reaped_child),
 		cmocka_unit_test(test_nft_pclose_does_not_block_on_a_lingering_child),
 		cmocka_unit_test(test_abandoned_children_are_swept_and_capacity_is_bounded),
