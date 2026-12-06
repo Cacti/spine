@@ -708,7 +708,7 @@ int main(int argc, char *argv[]) {
 	qp += sprintf(qp, " WHERE disabled = ''");
 
 	/* stream devices are fed by a stream receiver, never polled or pinged */
-	qp += sprintf(qp, " AND availability_method != %d", AVAIL_STREAM);
+	qp += snprintf(qp, sizeof(querybuf) - (qp - querybuf), " AND availability_method != %d", AVAIL_STREAM);
 
 	if (!strlen(set.host_id_list)) {
 		qp += append_hostrange(qp, "id");	/* AND id BETWEEN a AND b */
