@@ -1783,7 +1783,7 @@ void poll_host(int device_counter, int host_id, int host_thread, int host_data_i
 				if (IS_UNDEFINED(poll_result)) {
 					SET_UNDEFINED(poller_items[i].result);
 					if (set.spine_log_level == 2) {
-						SPINE_LOG(("WARNING: Invalid Response, Device[%i] HT[%i] DS[%i] SCRIPT: %s, output: %s",
+						SPINE_LOG(("WARNING: Invalid Response, Device[%i] HT[%i] DS[%i] SERVER: %s, output: %s",
 							host_id, host_thread, poller_items[i].local_data_id,
 							script_log_name(poller_items[i].arg1, script, sizeof(script)), poller_items[i].result));
 					} else if (set.spine_log_level == 1) {
@@ -1802,7 +1802,7 @@ void poll_host(int device_counter, int host_id, int host_thread, int host_data_i
 					/* detect erroneous result. can be non-numeric */
 					if (!validate_result(poller_items[i].result)) {
 						if (set.spine_log_level == 2) {
-							SPINE_LOG(("WARNING: Invalid Response, Device[%i] HT[%i] DS[%i] SCRIPT: %s, output: %s",
+							SPINE_LOG(("WARNING: Invalid Response, Device[%i] HT[%i] DS[%i] SERVER: %s, output: %s",
 								host_id, host_thread, poller_items[i].local_data_id,
 								script_log_name(poller_items[i].arg1, script, sizeof(script)), poller_items[i].result));
 						} else if (set.spine_log_level == 1) {
