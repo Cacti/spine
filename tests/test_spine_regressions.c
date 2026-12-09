@@ -2729,6 +2729,39 @@ static void test_host_status_transitions(void) {
 	assert(no_snmp.statistics.cur_time == 0);
 	update_host_status(HOST_DOWN, &no_snmp, &ping, AVAIL_SNMP);
 	assert(strcmp(no_snmp.state.status_last_error, "Device does not require SNMP") == 0);
+	/* Stream Availability: And is down while the Stream data is silent, and
+	 * says why; Or is up while it arrives; Stream Devices keep their result. */
+	host_t streamed = {0};
+	streamed.snmp.profile.version = 3;
+	streamed.state.status = HOST_UP;
+	streamed.availability.stream_availability = STREAM_AVAIL_AND;
+	streamed.availability.stream_state = STREAM_STATE_SILENT;
+	update_host_status(HOST_UP, &streamed, &ping, AVAIL_SNMP);
+	assert(streamed.statistics.failed_polls == 1 && streamed.state.status == HOST_UP);
+	assert(strcmp(streamed.state.status_last_error, "No Stream data has arrived within the Stream timeout") == 0);
+	update_host_status(HOST_UP, &streamed, &ping, AVAIL_SNMP);
+	assert(streamed.state.status == HOST_DOWN);
+	streamed.availability.stream_state = STREAM_STATE_RECEIVING;
+	update_host_status(HOST_UP, &streamed, &ping, AVAIL_SNMP);
+	assert(streamed.state.status == HOST_RECOVERING && streamed.statistics.failed_polls == 2);
+	streamed.availability.stream_state = STREAM_STATE_UNKNOWN;
+	update_host_status(HOST_UP, &streamed, &ping, AVAIL_SNMP);
+	assert(streamed.statistics.failed_polls == 2);
+	host_t either = {0};
+	either.snmp.profile.version = 3;
+	either.state.status = HOST_UP;
+	either.availability.stream_availability = STREAM_AVAIL_OR;
+	either.availability.stream_state = STREAM_STATE_RECEIVING;
+	update_host_status(HOST_DOWN, &either, &ping, AVAIL_PING);
+	assert(either.statistics.failed_polls == 0 && either.state.status == HOST_UP);
+	either.availability.stream_state = STREAM_STATE_SILENT;
+	update_host_status(HOST_DOWN, &either, &ping, AVAIL_PING);
+	assert(either.statistics.failed_polls == 1);
+	host_t fed = {0};
+	fed.availability.stream_availability = STREAM_AVAIL_AND;
+	fed.availability.stream_state = STREAM_STATE_SILENT;
+	update_host_status(HOST_UP, &fed, &ping, AVAIL_STREAM);
+	assert(fed.statistics.failed_polls == 0);
 	set = previous;
 }
 

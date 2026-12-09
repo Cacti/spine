@@ -1,6 +1,7 @@
 The Cacti Group | spine
 
 1.3.0
+-feature: Combine a polled Device's availability with its Stream data: with Stream Availability And it is down while its Stream data is silent, with Or it is up while that data arrives although its own check fails
 -feature#612: Prefer MariaDB Connector/C discovery while retaining MySQL Connector/C compatibility
 -issue#60: Warn at startup when the spine and Cacti versions come from different release lines
 -issue#263: Unify the debug message prefix so a single poll no longer logs two orders

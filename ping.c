@@ -1929,10 +1929,24 @@ void update_host_status(int status, host_t *host, const ping_t *ping, int availa
 	char current_date[40];
 	snprintf(current_date, sizeof(current_date), "%lu", time(NULL));
 	bool issue_log_message;
+	bool stream_down = false;
+	/* Stream Availability combines the Device's own check with its Stream data:
+	 * And is down while that data is silent, Or is up while it arrives. */
+	if (availability_method != AVAIL_STREAM) {
+		if (host->availability.stream_availability == STREAM_AVAIL_AND && status == HOST_UP && host->availability.stream_state == STREAM_STATE_SILENT) {
+			status      = HOST_DOWN;
+			stream_down = true;
+		} else if (host->availability.stream_availability == STREAM_AVAIL_OR && status == HOST_DOWN && host->availability.stream_state == STREAM_STATE_RECEIVING) {
+			status = HOST_UP;
+		}
+	}
 	host->statistics.total_polls++;
 	if (status == HOST_DOWN) {
 		host->statistics.failed_polls++;
 		host_failure_message(host, ping, availability_method);
+		if (stream_down) {
+			STRNCOPY(host->state.status_last_error, "No Stream data has arrived within the Stream timeout");
+		}
 		issue_log_message = host_failure_transition(host, current_date);
 	} else {
 		host_response_statistics(host, host_response_time(host, ping, availability_method));
