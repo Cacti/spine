@@ -1154,11 +1154,23 @@ unsigned short int get_checksum(void* buf, int len) {
  */
 void update_host_status(int status, host_t *host, ping_t *ping, int availability_method) {
 	int    issue_log_message = FALSE;
+	int    stream_down = FALSE;
 	double ping_time;
  	double hundred_percent = 100.00;
 	char   current_date[40];
 
 	snprintf(current_date, 40, "%lu", time(NULL));
+
+	/* Stream Availability combines the Device's own check with its Stream data:
+	 * And is down while that data is silent, Or is up while it arrives */
+	if (availability_method != AVAIL_STREAM) {
+		if (host->stream_availability == STREAM_AVAIL_AND && status == HOST_UP && host->stream_state == STREAM_STATE_SILENT) {
+			status      = HOST_DOWN;
+			stream_down = TRUE;
+		} else if (host->stream_availability == STREAM_AVAIL_OR && status == HOST_DOWN && host->stream_state == STREAM_STATE_RECEIVING) {
+			status = HOST_UP;
+		}
+	}
 
 	/* host is down */
 	if (status == HOST_DOWN) {
@@ -1186,6 +1198,10 @@ void update_host_status(int status, host_t *host, ping_t *ping, int availability
 			break;
 		default:
 			snprintf(host->status_last_error, BUFSIZE * 2 + 1, "%s", ping->ping_response);
+		}
+
+		if (stream_down) {
+			snprintf(host->status_last_error, BUFSIZE * 2 + 1, "%s", "No Stream data has arrived within the Stream timeout");
 		}
 
 		/* determine if to send an alert and update remainder of statistics */
