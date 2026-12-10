@@ -6,6 +6,7 @@ import configparser
 import json
 import os
 from pathlib import Path
+import re
 import secrets
 import shutil
 import socket
@@ -423,13 +424,13 @@ class Polling(unittest.TestCase):
         self.sql("INSERT INTO poller_reindex(host_id,data_query_id,action,op,assert_value,arg1) "
                  "VALUES(1,1,0,'=','4','.1.3.6.1.2.1.2.1.0');")
         self.run_spine()
-        self.check_complete()
         # one SNMP availability get and one reindex check for ten partitions
         self.assertEqual(agent.gets('.1.3.6.1.2.1.1.3.0'), 1, agent.requests)
         self.assertEqual(agent.gets('.1.3.6.1.2.1.2.1.0'), 1, agent.requests)
         self.assertEqual(self.general_log_count('%FROM poller_reindex%'), 1)
         self.assertEqual(self.sql('SELECT COUNT(*) FROM poller_command;'), '0')
         self.assertEqual(self.sql('SELECT CONCAT(status,":",total_polls,":",failed_polls) FROM host;'), '3:1:0')
+        self.check_complete()
 
     def test_partitions_share_the_restart_verdict(self):
         # an uptime that went backwards stores U in every partition
@@ -455,6 +456,20 @@ class Polling(unittest.TestCase):
         self.assertEqual(self.sql('SELECT COUNT(*) FROM poller_output;'), '0')
         self.assertEqual(self.sql('SELECT CONCAT(total_polls,":",failed_polls) FROM host;'), '1:1')
 
+    def test_snmp_value_longer_than_the_result_buffer_is_stored_as_u(self):
+        # A value that does not fit the result buffer is stored as U, not as
+        # whatever part of it, or of the value before it in the same request,
+        # the buffer held.
+        self.seed(3, 1)
+        agent = self.snmp_agent({'.1.3.6.1.4.1.99.1': ('int', 7), '.1.3.6.1.4.1.99.2': ('str', '8' * 2100),
+                                 '.1.3.6.1.4.1.99.3': ('int', 9)}, availability=0, max_oids=10)
+        self.sql("UPDATE poller_item SET action=0,hostname='127.0.0.1',snmp_version=2,snmp_community='public',"
+                 f"snmp_port={agent.port},snmp_timeout=1000,arg1=CONCAT('.1.3.6.1.4.1.99.',local_data_id-10000);")
+        self.run_spine()
+        self.assertEqual(self.result.returncode, 0, self.result.stdout[-3000:])
+        self.assertEqual(self.sql('SELECT GROUP_CONCAT(output ORDER BY local_data_id) FROM poller_output;'), '7,U,9',
+                         self.result.stdout[-3000:])
+
     def test_reindex_gets_are_batched(self):
         self.seed(37, 1)
         values = {'.1.3.6.1.2.1.1.3.0': ('ticks', 500000)}
@@ -469,7 +484,6 @@ class Polling(unittest.TestCase):
         agent = self.snmp_agent(values, availability=0, max_oids=10)
         self.sql('INSERT INTO poller_reindex(host_id,data_query_id,action,op,assert_value,arg1) VALUES' + ','.join(rows) + ';')
         self.run_spine()
-        self.check_complete()
         self.assertEqual(self.sql('SELECT command FROM poller_command;'), '1:2')
         self.assertEqual(self.sql("SELECT GROUP_CONCAT(assert_value ORDER BY data_query_id) FROM poller_reindex "
                                   "WHERE data_query_id>1 AND arg1 LIKE '%.1';"), 'eth1')
@@ -479,6 +493,7 @@ class Polling(unittest.TestCase):
         # 27 assertion OIDs in max_oids sized requests, where each took one
         self.assertEqual([len(r) for r in batched], [10, 10, 7], agent.requests)
         self.assertEqual(agent.gets('.1.3.6.1.2.1.1.3.0'), 1, agent.requests)
+        self.check_complete()
 
     def test_reindex_batch_timeout_gets_each_value_alone(self):
         # An agent that drops a request with many OIDs but answers each one
@@ -494,11 +509,11 @@ class Polling(unittest.TestCase):
         agent = self.snmp_agent(values, availability=0, max_oids=10, drop_multi=True)
         self.sql('INSERT INTO poller_reindex(host_id,data_query_id,action,op,assert_value,arg1) VALUES' + ','.join(rows) + ';')
         self.run_spine()
-        self.check_complete()
         self.assertEqual(self.sql('SELECT COUNT(*) FROM poller_command;'), '0')
         self.assertEqual([len(r) for r in agent.requests if len(r) > 1], [10], agent.requests)
         for i in range(1, 31):
             self.assertGreaterEqual(agent.requests.count(['.1.3.6.1.2.1.2.2.1.1.' + str(i)]), 1, agent.requests)
+        self.check_complete()
 
     def test_reindex_error_status_gets_each_value_alone(self):
         # An error status names one OID; the batch falls back to one get per
@@ -509,10 +524,10 @@ class Polling(unittest.TestCase):
         self.sql('INSERT INTO poller_reindex(host_id,data_query_id,action,op,assert_value,arg1) VALUES' +
                  ','.join(f"(1,{i},0,'=','{i}','.1.3.6.1.2.1.2.2.1.1.{i}')" for i in range(1, 6)) + ';')
         self.run_spine()
-        self.check_complete()
         self.assertEqual(self.sql('SELECT command FROM poller_command;'), '1:3')
         self.assertEqual([len(r) for r in agent.requests if len(r) > 1], [5], agent.requests)
         self.assertEqual(sorted(sum((r for r in agent.requests if len(r) == 1), [])), sorted(values))
+        self.check_complete()
 
     # Cacti's cmd.php reads an assertion OID with an exception value or an
     # error status as U, compares that U with the stored value, queues the
@@ -540,12 +555,12 @@ class Polling(unittest.TestCase):
                          "(1,1,0,'=','1','.1.3.6.1.2.1.2.2.1.1.1'),(1,2,0,'=','2','.1.3.6.1.2.1.2.2.1.1.2'),"
                          "(1,3,0,'=','3','.1.3.6.1.2.1.2.2.1.1.3');")
                 self.run_spine()
-                self.check_complete()
                 # the missing value queues its reindex and the later check still reads 9
                 self.assertEqual(self.sql('SELECT GROUP_CONCAT(command ORDER BY command) FROM poller_command;'), '1:2,1:3')
                 self.assertEqual(self.sql('SELECT GROUP_CONCAT(assert_value ORDER BY data_query_id) FROM poller_reindex;'),
                                  '1,U,9')
                 self.assertEqual([len(r) for r in agent.requests], [3], agent.requests)
+                self.check_complete()
                 self.poll_again()
 
     def test_missing_reindex_value_fetched_alone_queues_one_reindex(self):
@@ -563,12 +578,12 @@ class Polling(unittest.TestCase):
                          "(1,1,0,'=','1','.1.3.6.1.2.1.2.2.1.1.1'),(1,2,0,'=','2','.1.3.6.1.2.1.2.2.1.1.2'),"
                          "(1,3,0,'=','3','.1.3.6.1.2.1.2.2.1.1.3');")
                 self.run_spine()
-                self.check_complete()
                 self.assertEqual(self.sql('SELECT GROUP_CONCAT(command ORDER BY command) FROM poller_command;'),
                                  '1:1,1:2,1:3')
                 self.assertEqual(self.sql('SELECT GROUP_CONCAT(assert_value ORDER BY data_query_id) FROM poller_reindex;'),
                                  'U,U,9')
                 self.assertEqual([len(r) for r in agent.requests], [3, 1, 1, 1], agent.requests)
+                self.check_complete()
                 self.poll_again()
 
     @optional('snmpd', SNMPD, 'set SPINE_TEST_SNMPD to a net-snmp snmpd executable')
@@ -609,7 +624,6 @@ class Polling(unittest.TestCase):
                 self.sql('INSERT INTO poller_reindex(host_id,data_query_id,action,op,assert_value,arg1) VALUES' +
                          ','.join(rows) + ';')
                 self.run_spine()
-                self.check_complete()
                 self.assertEqual(self.sql('SELECT CONCAT(status,":",total_polls,":",failed_polls) FROM host;'), '3:1:0')
                 # SNMPv1 reports the missing OID with a noSuchName error status
                 # and later versions with noSuchObject; both read as U, which
@@ -618,6 +632,7 @@ class Polling(unittest.TestCase):
                 self.assertEqual(self.sql('SELECT assert_value FROM poller_reindex WHERE data_query_id=3;'), 'U')
                 self.assertEqual(self.sql('SELECT assert_value FROM poller_reindex WHERE data_query_id=2;'),
                                  str(sources[30]))
+                self.check_complete()
 
     def test_remote_collector_records_its_start_on_the_main_server(self):
         # An online remote collector writes its poller_time row, with a zero
@@ -774,10 +789,66 @@ class Polling(unittest.TestCase):
                  'INSERT INTO audit_item_writes VALUES(OLD.local_data_id);')
         self.addCleanup(self.sql, 'DROP TRIGGER IF EXISTS audit_item_write; DROP TABLE IF EXISTS audit_item_writes;')
         self.run_spine()
-        self.check_complete()
         self.assertEqual(self.sql('SELECT GROUP_CONCAT(local_data_id) FROM audit_item_writes;'), '10001')
         self.assertEqual(self.sql('SELECT rrd_next_step FROM poller_item WHERE local_data_id=10001;'), '1800')
         self.assertEqual(self.sql('SELECT COUNT(*) FROM poller_item WHERE local_data_id>10001 AND rrd_next_step<>0;'), '0')
+        self.check_complete()
+
+    def script_items(self, outputs, names=None):
+        """One device whose script items print the given outputs, one per item."""
+        self.seed(0, 1)
+        names = names or ['value'] * len(outputs)
+        rows = []
+        for i, (output, name) in enumerate(zip(outputs, names), 1):
+            # respond.sh prints its first argument; quote it for /bin/sh, then for SQL
+            command = (str(self.script) + " '" + output + "'").replace('\\', '\\\\').replace("'", "''")
+            name = name.replace('\\', '\\\\').replace("'", "''")
+            rows.append(f"({10000 + i},1,1,1,'',0,'{name}',3600,0,'{command}')")
+        self.sql('INSERT INTO poller_item(local_data_id,host_id,poller_id,action,hostname,snmp_version,'
+                 'rrd_name,rrd_step,rrd_next_step,arg1) VALUES' + ','.join(rows) + ';')
+        self.run_spine()
+        self.assertEqual(self.result.returncode, 0, self.result.stdout[-3000:])
+        return self.sql('SELECT GROUP_CONCAT(output ORDER BY local_data_id SEPARATOR "|") FROM poller_output;').split('|')
+
+    def test_hex_date_and_padded_script_results(self):
+        # A '-' delimited string such as a date is stored as U, not converted
+        # as hex.  A space delimited hex string is converted exactly: an all-FF
+        # 64 bit value is its unsigned value, not -1.  A number with leading
+        # whitespace is stored as that number, not converted as hex 0x12.
+        outputs = self.script_items(['2024-01-05', 'FF FF FF FF FF FF FF FF', '0A 0B', ' 12'])
+        self.assertEqual(outputs, ['U', '18446744073709551615', '2571', ' 12'], self.result.stdout[-3000:])
+
+    def test_quoted_data_source_names_are_stored_exactly(self):
+        # The data source name is escaped in the poller_output insert, so a
+        # quote or a backslash in it neither breaks the statement nor changes
+        # the stored name.
+        names = ["it's", 'back\\slash', "q'\\", 'plain']
+        self.script_items(['1', '2', '3', '4'], names)
+        stored = self.sql('SELECT GROUP_CONCAT(HEX(rrd_name) ORDER BY local_data_id) FROM poller_output;')
+        self.assertEqual(stored, ','.join(name.encode().hex().upper() for name in names), self.result.stdout[-3000:])
+
+    def test_log_uses_the_configured_date_format(self):
+        # The log file timestamp follows default_date_format and
+        # default_datechar: day-month-year with hyphens here, which no other
+        # pair of settings produces.  -S would log to stdout without a date,
+        # so Spine runs here without it.
+        log = self.directory / 'cacti.log'
+        self.addCleanup(self.sql, "DELETE FROM settings WHERE name IN ('default_date_format','default_datechar');")
+        self.sql("INSERT INTO settings(name,value) VALUES('default_date_format','2'),('default_datechar','0') "
+                 'ON DUPLICATE KEY UPDATE value=VALUES(value);')
+        size = log.stat().st_size if log.exists() else 0
+        self.seed(3, 1)
+        result = subprocess.run([str(BINARY), '--conf=' + str(self.conf), '-p', '1', '-t', '16', '-V', '3'],
+                                text=True, capture_output=True, timeout=30)
+        self.assertEqual(result.returncode, 0, result.stdout[-3000:] + result.stderr[-3000:])
+        self.assertTrue(log.exists(), result.stdout[-3000:])
+        with log.open() as handle:
+            handle.seek(size)
+            lines = [line for line in handle.read().splitlines() if line.strip()]
+        self.assertTrue(lines, 'Spine wrote no log lines')
+        today = time.strftime('%d-%m-%Y')
+        self.assertTrue(all(re.match(r'\d\d-\d\d-\d{4} \d\d:\d\d:\d\d - ', line) for line in lines), lines[:5])
+        self.assertTrue(any(line.startswith(today) for line in lines), lines[:5])
 
     def test_device_zero(self):
         self.seed(13, 10, host=0)
