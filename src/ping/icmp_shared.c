@@ -305,18 +305,38 @@ static void icmp_shared_handoff(const icmp_shared_t *shared) {
  * step cannot cut one short or stretch it. Where a condition variable cannot
  * select its clock (macOS), it keeps the wall clock and icmp_shared_sleep()
  * converts the time left; the await loop rechecks the monotonic deadline.
- * Every platform with the call supports CLOCK_MONOTONIC for it. */
-void icmp_shared_register(icmp_waiter_t *waiter) {
+ * Every platform with the call supports CLOCK_MONOTONIC for it, but if
+ * selecting it fails the condition variable stays on the wall clock and
+ * waiter->monotonic tells icmp_shared_sleep() to convert, as on macOS.
+ * Returns TRUE when registered, FALSE (logged) when the condition variable
+ * could not be created; the waiter is then not registered. */
+int icmp_shared_register(icmp_waiter_t *waiter) {
+	int error;
 #ifdef HAVE_PTHREAD_CONDATTR_SETCLOCK
 	pthread_condattr_t attributes;
-
-	pthread_condattr_init(&attributes);
-	pthread_condattr_setclock(&attributes, CLOCK_MONOTONIC);
-	pthread_cond_init(&waiter->wake, &attributes);
-	pthread_condattr_destroy(&attributes);
-#else
-	pthread_cond_init(&waiter->wake, NULL);
 #endif
+
+	waiter->monotonic = FALSE;
+
+#ifdef HAVE_PTHREAD_CONDATTR_SETCLOCK
+	error = pthread_condattr_init(&attributes);
+
+	if (error == 0) {
+		if (pthread_condattr_setclock(&attributes, CLOCK_MONOTONIC) == 0) {
+			waiter->monotonic = TRUE;
+		}
+
+		error = pthread_cond_init(&waiter->wake, &attributes);
+		pthread_condattr_destroy(&attributes);
+	}
+#else
+	error = pthread_cond_init(&waiter->wake, NULL);
+#endif
+
+	if (error != 0) {
+		SPINE_LOG(("ERROR: ICMP wait condition variable setup failed: %s", strerror(error)));
+		return FALSE;
+	}
 
 	thread_mutex_lock(LOCK_ICMP);
 	waiter->answered = FALSE;
@@ -324,6 +344,8 @@ void icmp_shared_register(icmp_waiter_t *waiter) {
 	waiter->next = icmp_waiters;
 	icmp_waiters = waiter;
 	thread_mutex_unlock(LOCK_ICMP);
+
+	return TRUE;
 }
 
 void icmp_shared_unregister(icmp_waiter_t *waiter) {
@@ -383,9 +405,9 @@ static void icmp_shared_sleep(icmp_waiter_t *waiter, double deadline) {
 	struct timespec until;
 	double instant = deadline;
 
-#ifndef HAVE_PTHREAD_CONDATTR_SETCLOCK
-	instant = get_time_as_double() + (deadline - spine_monotonic_time());
-#endif
+	if (!waiter->monotonic) {
+		instant = get_time_as_double() + (deadline - spine_monotonic_time());
+	}
 	until.tv_sec = (time_t) instant;
 	until.tv_nsec = (long) ((instant - (double) until.tv_sec) * 1000000000.0);
 	pthread_cond_timedwait(&waiter->wake, get_lock(LOCK_ICMP), &until);

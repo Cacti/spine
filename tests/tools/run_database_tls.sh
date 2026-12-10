@@ -76,3 +76,42 @@ SPINE_TEST_TLS_WRONG_NAME_PORT="${ports[1]}" \
 SPINE_TEST_TLS_PLAINTEXT_PORT="${ports[2]}" \
     "$tls_binary" --database-tls | tee "$tls_evidence/contracts.log"
 grep -Fq 'production database TLS trust, identity, protocol, cipher and downgrade contracts passed' "$tls_evidence/contracts.log"
+# The binary, configured as an operator would configure it: verify-full with
+# the trusted CA connects and polls, while an untrusted CA, a certificate for
+# another name and a plaintext server under a required mode all stop spine.
+tls_spine="${SPINE_TLS_SPINE_BINARY:-./spine}"
+# Every server gets the fixtures and the account, so a refused connection can
+# only be the TLS policy at work.
+for name in "${tls_names[@]}"; do
+    for fixture in tests/fixtures/configuration.sql tests/fixtures/poller.sql; do
+        docker exec -i "$name" mariadb -uroot spine_regressions < "$fixture"
+    done
+    # Public fixture credentials for this disposable server only.
+    docker exec "$name" mariadb -uroot -e "REPLACE INTO spine_regressions.poller (id,threads) VALUES (1,1); \
+        CREATE USER 'spine_tls'@'%' IDENTIFIED BY 'regression-only'; \
+        GRANT SELECT, INSERT, UPDATE, DELETE ON spine_regressions.* TO 'spine_tls'@'%'"
+done
+run_tls_spine() {
+    local name="$1" port="$2" mode="$3" ca="$4" expected="$5" status=0
+    printf 'DB_Host 127.0.0.1\nDB_Database spine_regressions\nDB_User spine_tls\nDB_Pass regression-only\nDB_Port %s\nDB_SSL_Mode %s\n' \
+        "$port" "$mode" > "$tls_directory/spine.conf"
+    if [[ -n "$ca" ]]; then
+        printf 'DB_SSL_CA %s\nDB_SSL_MinVersion TLSv1.2\n' "$ca" >> "$tls_directory/spine.conf"
+    fi
+    "$tls_spine" --conf "$tls_directory/spine.conf" -p 1 -t 1 --mode=online -O poller_interval:5 -S -V 1 \
+        > "$tls_evidence/spine-$name.log" 2>&1 || status=$?
+    if [[ "$expected" == pass && "$status" != 0 ]] || [[ "$expected" == fail && "$status" == 0 ]] ||
+        { [[ -n "${6:-}" ]] && ! grep -q "$6" "$tls_evidence/spine-$name.log"; }; then
+        printf 'spine %s: expected %s, exit status %s\n' "$name" "$expected" "$status" >&2
+        cat "$tls_evidence/spine-$name.log" >&2
+        return 1
+    fi
+}
+run_tls_spine trusted "${ports[0]}" verify-full "$tls_directory/ca.pem" pass
+run_tls_spine untrusted-ca "${ports[0]}" verify-full "$tls_directory/untrusted.pem" fail 'TLS/SSL error'
+run_tls_spine wrong-name "${ports[1]}" verify-full "$tls_directory/ca.pem" fail 'TLS/SSL error'
+# The plaintext server accepts the same account without a TLS policy, so
+# only the required mode can refuse it.
+run_tls_spine plaintext-allowed "${ports[2]}" legacy "" pass
+run_tls_spine plaintext "${ports[2]}" required "$tls_directory/ca.pem" fail
+echo 'spine binary database TLS trust, identity and downgrade checks passed'
