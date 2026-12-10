@@ -175,7 +175,14 @@ int ping_icmp(const host_t *host, ping_t *ping) {
 				waiter.id = (uint16_t) (getpid() & 0xFFFF);
 				waiter.seq = icmp->icmp_seq;
 				waiter.peer = fromname.sin_addr;
-				icmp_shared_register(&waiter);
+
+				if (!icmp_shared_register(&waiter)) {
+					snprintf(ping->ping_response, SMALL_BUFSIZE, "ICMP: Ping unable to set up reply wait");
+					snprintf(ping->ping_status, 50, "down");
+					rc = HOST_DOWN;
+					goto cleanup;
+				}
+
 				waiting = TRUE;
 			}
 

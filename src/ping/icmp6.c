@@ -305,7 +305,13 @@ int ping_icmp_ipv6(const host_t *host, ping_t *ping) {
 		waiter.id = htons(our_id);
 		waiter.seq = htons(our_seq);
 		waiter.peer6 = fromname.sin6_addr;
-		icmp_shared_register(&waiter);
+
+		if (!icmp_shared_register(&waiter)) {
+			snprintf(ping->ping_response, SMALL_BUFSIZE, "ICMPv6: Ping unable to set up reply wait");
+			snprintf(ping->ping_status, 50, "down");
+			goto cleanup;
+		}
+
 		waiting = TRUE;
 	}
 
