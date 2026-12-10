@@ -782,6 +782,9 @@ unsigned int sleep(unsigned int seconds){(void)seconds;return 0;}
 unsigned long mysql_thread_id(MYSQL *mysql){(void)mysql;return thread_id;}
 int mysql_ping(MYSQL *mysql){(void)mysql;thread_id++;return 0;}
 static int db_tls_expected(int type){(void)type;return FALSE;}
+/* db_reconnect() calls these only when TLS is expected; an unoptimized build still links them */
+const char *mysql_get_ssl_cipher(MYSQL *mysql){(void)mysql;return NULL;}
+void mysql_close(MYSQL *mysql){(void)mysql;}
 int mysql_query(MYSQL *mysql,const char *query){(void)mysql;if(strstr(query,"sql_mode")){strcat(reconnected,query);strcat(reconnected,"\\n");}return 0;}
 int db_insert(MYSQL *mysql,int type,const char *query){(void)mysql;insert_types|=1<<type;strcat(pooled,query);strcat(pooled,"\\n");return TRUE;}
 void db_connect(int type,MYSQL *mysql){(void)type;(void)mysql;}
