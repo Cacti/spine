@@ -2447,6 +2447,8 @@ static void reset_cli_items(MYSQL *source) {
 static void test_cli_script_policy(MYSQL *source, const char *config) {
 	char limited[] = "spine-cli-limits-XXXXXX";
 	write_config_copy(config, limited, "ScriptMaxOutputBytes 8\nScriptCpuSeconds 5\n");
+	char capped[] = "spine-cli-capped-XXXXXX";
+	write_config_copy(config, capped, "ScriptMaxOutputBytes 8\n");
 	reset_cli_items(source);
 	assert(db_insert(source, LOCAL, "INSERT INTO poller_item (local_data_id,host_id,poller_id,action,arg1,rrd_name) VALUES "
 									"(711,42,1,1,'/usr/bin/printf 123','within'),"
@@ -2458,8 +2460,13 @@ static void test_cli_script_policy(MYSQL *source, const char *config) {
 	assert(db_insert(source, LOCAL, "DELETE FROM poller_output"));
 	run_cli_poll(limited, "1", "2", "poller_interval:5", EXIT_SUCCESS);
 	assert(database_count(source, "SELECT COUNT(*) FROM poller_output WHERE (local_data_id=711 AND output='123') OR (local_data_id=712 AND output='U') OR (local_data_id=713 AND output='U') OR (local_data_id=714 AND output='5')") == 4);
+	/* An output cap alone is enforced by the read, so the exit status of a
+	 * script that stayed within it is not part of the result. */
+	assert(db_insert(source, LOCAL, "DELETE FROM poller_output"));
+	run_cli_poll(capped, "1", "2", "poller_interval:5", EXIT_SUCCESS);
+	assert(database_count(source, "SELECT COUNT(*) FROM poller_output WHERE (local_data_id=711 AND output='123') OR (local_data_id=712 AND output='42') OR (local_data_id=713 AND output='U')") == 3);
 	reset_cli_items(source);
-	assert(unlink(limited) == 0);
+	assert(unlink(limited) == 0 && unlink(capped) == 0);
 }
 
 /* A rejected write through the binary logs the statement's verb, table and
@@ -2561,6 +2568,82 @@ static void test_cli_device_scope_and_counts(MYSQL *source, const char *config) 
 	reset_cli_items(source);
 }
 
+/* A database TLS directive the binary cannot apply stops it before it
+ * connects, instead of connecting with a weaker policy than the file asks
+ * for. */
+static void test_cli_tls_directives(const char *config) {
+	static const char *const directives[] = {"DB_SSL_Mode\n", "RDB_SSL_Cipher\n", "DB_SSL_Verify verify-full\n"};
+	static const char *const messages[] = {"Database TLS directive without a value", "Database TLS directive without a value", "Unknown database TLS directive"};
+
+	for (size_t index = 0; index < sizeof(directives) / sizeof(directives[0]); index++) {
+		char copy[] = "spine-cli-tls-XXXXXX";
+		char output[sizeof(copy) + 4];
+		char *log;
+
+		write_config_copy(config, copy, directives[index]);
+		spine_snprintf(output, sizeof(output), "%s.out", copy);
+		run_cli_poll_captured(copy, output, EXIT_FAILURE);
+		log = read_text_file(output);
+		if (strstr(log, messages[index]) == NULL) fprintf(stderr, "TLS directive output:\n%s\n", log);
+		assert(strstr(log, messages[index]) != NULL);
+		free(log);
+		assert(unlink(copy) == 0 && unlink(output) == 0);
+	}
+}
+
+/* As run_cli_poll_captured(), at debug verbosity, which names every device
+ * thread that polls an item. */
+static void run_cli_poll_debug(const char *config, const char *output) {
+	pid_t child = fork();
+	assert(child >= 0);
+	if (child == 0) {
+		int fd = open(output, O_WRONLY | O_CREAT | O_TRUNC, 0600);
+		if (fd < 0 || dup2(fd, STDOUT_FILENO) < 0 || dup2(fd, STDERR_FILENO) < 0) _exit(126);
+		(void) close(fd);
+		alarm(15);
+		execl("./spine", "spine", "--conf", config, "-p", "1", "-t", "2", "--mode=online", "-O", "poller_interval:5", "-O", "active_profiles:1", "-S", "-V", "5", NULL);
+		_exit(127);
+	}
+	int status;
+	assert(waitpid(child, &status, 0) == child);
+	assert(WIFEXITED(status) && WEXITSTATUS(status) == EXIT_SUCCESS);
+}
+
+/* With device_threads above 1 the first partition checks the device and
+ * evaluates its reindex assertions once; the others use its verdict. */
+static void test_cli_shared_device_verdict(MYSQL *source, const char *config) {
+	char output[] = "spine-cli-verdict-XXXXXX";
+	int fd = mkstemp(output);
+	char *log;
+	const char *cursor;
+	int evaluations = 0;
+
+	assert(fd >= 0 && close(fd) == 0);
+	reset_cli_items(source);
+	assert(db_insert(source, LOCAL, "DELETE FROM poller_command"));
+	assert(db_insert(source, LOCAL, "DELETE FROM poller_reindex WHERE host_id=42"));
+	assert(db_insert(source, LOCAL, "UPDATE host SET device_threads=2 WHERE id=42"));
+	assert(db_insert(source, LOCAL, "INSERT INTO poller_item (local_data_id,host_id,poller_id,action,arg1,rrd_name) VALUES "
+									"(761,42,1,1,'/usr/bin/printf 1','first'),"
+									"(762,42,1,1,'/usr/bin/printf 2','second')"));
+	assert(db_insert(source, LOCAL, "INSERT INTO poller_reindex (host_id,data_query_id,action,op,assert_value,arg1) VALUES "
+									"(42,11,11,'=','3','/usr/bin/printf ''a\\\\nb\\\\n''')"));
+	run_cli_poll_debug(config, output);
+	assert(database_count(source, "SELECT COUNT(*) FROM poller_output WHERE (local_data_id=761 AND output='1') OR (local_data_id=762 AND output='2')") == 2);
+	assert(database_count(source, "SELECT COUNT(*) FROM poller_command WHERE command='42:11'") == 1);
+	log = read_text_file(output);
+	for (cursor = log; (cursor = strstr(cursor, "DQ[11] RECACHE ASSERT FAILED")) != NULL; cursor++) evaluations++;
+	/* both partitions ran, so the single evaluation was shared */
+	if (evaluations != 1 || strstr(log, "Device[42] HT[2] DS[762]") == NULL) fprintf(stderr, "Shared verdict output:\n%s\n", log);
+	assert(strstr(log, "Device[42] HT[1] DS[761]") != NULL && strstr(log, "Device[42] HT[2] DS[762]") != NULL);
+	assert(evaluations == 1);
+	free(log);
+	assert(unlink(output) == 0);
+	assert(db_insert(source, LOCAL, "DELETE FROM poller_command"));
+	assert(db_insert(source, LOCAL, "DELETE FROM poller_reindex WHERE host_id=42"));
+	reset_cli_items(source);
+}
+
 static void test_cli_transfer_exit(MYSQL *source) {
 	char database[80];
 	char username[80];
@@ -2610,6 +2693,8 @@ static void test_cli_transfer_exit(MYSQL *source) {
 	test_cli_script_policy(source, config);
 	test_cli_sql_error_log(source, config);
 	test_cli_device_scope_and_counts(source, config);
+	test_cli_tls_directives(config);
+	test_cli_shared_device_verdict(source, config);
 	const char *agent = getenv("SPINE_TEST_SNMP_HOST");
 	if (agent != NULL && agent[0] != '\0') test_cli_snmp_values(source, config, agent);
 	assert(unlink(config) == 0);
