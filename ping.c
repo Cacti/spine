@@ -1903,7 +1903,12 @@ static void host_response_statistics(host_t *host, double ping_time) {
 	host->statistics.cur_time = ping_time;
 	if (ping_time > host->statistics.max_time) host->statistics.max_time = ping_time;
 	if (ping_time < host->statistics.min_time) host->statistics.min_time = ping_time;
-	host->statistics.avg_time = (((host->statistics.total_polls - 1 - host->statistics.failed_polls) * host->statistics.avg_time) + ping_time) / (host->statistics.total_polls - host->statistics.failed_polls);
+	/* an Or Device's Stream-only Ups count as polls without a response time, so its first measured one seeds the average */
+	if (host->availability.stream_availability == STREAM_AVAIL_OR && host->statistics.avg_time == 0) {
+		host->statistics.avg_time = ping_time;
+	} else {
+		host->statistics.avg_time = (((host->statistics.total_polls - 1 - host->statistics.failed_polls) * host->statistics.avg_time) + ping_time) / (host->statistics.total_polls - host->statistics.failed_polls);
+	}
 }
 
 static void log_host_availability(const host_t *host, const ping_t *ping, int method) {

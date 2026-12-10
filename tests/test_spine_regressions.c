@@ -2759,6 +2759,11 @@ static void test_host_status_transitions(void) {
 	assert(either.statistics.failed_polls == 0 && either.state.status == HOST_UP);
 	/* the failed check's response time is not recorded for an Up the Stream data made */
 	assert(either.statistics.min_time == 1000 && either.statistics.cur_time == 0 && either.statistics.avg_time == 0);
+	/* nor does the Stream-only Up halve the first measured response time in the average */
+	ping_t measured = ping;
+	snprintf(measured.ping_status, sizeof(measured.ping_status), "4");
+	update_host_status(HOST_UP, &either, &measured, AVAIL_PING);
+	assert(either.statistics.total_polls == 2 && either.statistics.avg_time == 4 && either.statistics.cur_time == 4);
 	either.availability.stream_state = STREAM_STATE_SILENT;
 	update_host_status(HOST_DOWN, &either, &ping, AVAIL_PING);
 	assert(either.statistics.failed_polls == 1);
