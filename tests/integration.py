@@ -6,6 +6,7 @@ import configparser
 import json
 import os
 from pathlib import Path
+import re
 import secrets
 import shutil
 import socket
@@ -749,6 +750,62 @@ class Polling(unittest.TestCase):
         self.assertEqual(self.sql('SELECT rrd_next_step FROM poller_item WHERE local_data_id=10001;'), '1800')
         self.assertEqual(self.sql('SELECT COUNT(*) FROM poller_item WHERE local_data_id>10001 AND rrd_next_step<>0;'), '0')
         self.check_complete()
+
+    def script_items(self, outputs, names=None):
+        """One device whose script items print the given outputs, one per item."""
+        self.seed(0, 1)
+        names = names or ['value'] * len(outputs)
+        rows = []
+        for i, (output, name) in enumerate(zip(outputs, names), 1):
+            # respond.sh prints its first argument; quote it for /bin/sh, then for SQL
+            command = (str(self.script) + " '" + output + "'").replace('\\', '\\\\').replace("'", "''")
+            name = name.replace('\\', '\\\\').replace("'", "''")
+            rows.append(f"({10000 + i},1,1,1,'',0,'{name}',3600,0,'{command}')")
+        self.sql('INSERT INTO poller_item(local_data_id,host_id,poller_id,action,hostname,snmp_version,'
+                 'rrd_name,rrd_step,rrd_next_step,arg1) VALUES' + ','.join(rows) + ';')
+        self.run_spine()
+        self.assertEqual(self.result.returncode, 0, self.result.stdout[-3000:])
+        return self.sql('SELECT GROUP_CONCAT(output ORDER BY local_data_id SEPARATOR "|") FROM poller_output;').split('|')
+
+    def test_hex_date_and_padded_script_results(self):
+        # A '-' delimited string such as a date is stored as U, not converted
+        # as hex.  A space delimited hex string is converted exactly: an all-FF
+        # 64 bit value is its unsigned value, not -1.  A number with leading
+        # whitespace is stored as that number, not converted as hex 0x12.
+        outputs = self.script_items(['2024-01-05', 'FF FF FF FF FF FF FF FF', '0A 0B', ' 12'])
+        self.assertEqual(outputs, ['U', '18446744073709551615', '2571', ' 12'], self.result.stdout[-3000:])
+
+    def test_quoted_data_source_names_are_stored_exactly(self):
+        # The data source name is escaped in the poller_output insert, so a
+        # quote or a backslash in it neither breaks the statement nor changes
+        # the stored name.
+        names = ["it's", 'back\\slash', "q'\\", 'plain']
+        self.script_items(['1', '2', '3', '4'], names)
+        stored = self.sql('SELECT GROUP_CONCAT(HEX(rrd_name) ORDER BY local_data_id) FROM poller_output;')
+        self.assertEqual(stored, ','.join(name.encode().hex().upper() for name in names), self.result.stdout[-3000:])
+
+    def test_log_uses_the_configured_date_format(self):
+        # The log file timestamp follows default_date_format and
+        # default_datechar: day-month-year with hyphens here, which no other
+        # pair of settings produces.  -S would log to stdout without a date,
+        # so Spine runs here without it.
+        log = self.directory / 'cacti.log'
+        self.addCleanup(self.sql, "DELETE FROM settings WHERE name IN ('default_date_format','default_datechar');")
+        self.sql("INSERT INTO settings(name,value) VALUES('default_date_format','2'),('default_datechar','0') "
+                 'ON DUPLICATE KEY UPDATE value=VALUES(value);')
+        size = log.stat().st_size if log.exists() else 0
+        self.seed(3, 1)
+        result = subprocess.run([str(BINARY), '--conf=' + str(self.conf), '-p', '1', '-t', '16', '-V', '3'],
+                                text=True, capture_output=True, timeout=30)
+        self.assertEqual(result.returncode, 0, result.stdout[-3000:] + result.stderr[-3000:])
+        self.assertTrue(log.exists(), result.stdout[-3000:])
+        with log.open() as handle:
+            handle.seek(size)
+            lines = [line for line in handle.read().splitlines() if line.strip()]
+        self.assertTrue(lines, 'Spine wrote no log lines')
+        today = time.strftime('%d-%m-%Y')
+        self.assertTrue(all(re.match(r'\d\d-\d\d-\d{4} \d\d:\d\d:\d\d - ', line) for line in lines), lines[:5])
+        self.assertTrue(any(line.startswith(today) for line in lines), lines[:5])
 
     def test_device_zero(self):
         self.seed(13, 10, host=0)
