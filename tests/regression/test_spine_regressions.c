@@ -11,6 +11,7 @@
 #include <limits.h>
 
 #include "app/runtime.h"
+#include "poller/poller_internal.h"
 extern void test_output_write_contracts(MYSQL *mysql);
 extern void test_database_tls_contracts(void);
 extern void test_additional_contracts(void);
@@ -2906,6 +2907,29 @@ static void test_host_status_transitions(void) {
 	set = previous;
 }
 
+/* The Stream Availability columns are read only when startup found them. */
+static void test_stream_host_metadata(void) {
+	int previous = set.hosts.has_stream_availability;
+	char max_oids[] = "5", mode[] = "2", state[] = "1", when[] = "1700000000";
+	char *fields[40] = {0};
+	MYSQL_ROW row = fields;
+	poller_thread_t work = {0};
+	host_t host = {0};
+	row[13] = max_oids;
+	row[37] = mode;
+	row[38] = state;
+	row[39] = when;
+	set.hosts.has_stream_availability = FALSE;
+	load_host_metadata(NULL, row, &host, &work);
+	assert(host.availability.stream_availability == STREAM_AVAIL_NONE);
+	assert(host.availability.stream_state == STREAM_STATE_UNKNOWN && host.availability.stream_state_time == 0);
+	set.hosts.has_stream_availability = TRUE;
+	load_host_metadata(NULL, row, &host, &work);
+	assert(host.availability.stream_availability == STREAM_AVAIL_OR);
+	assert(host.availability.stream_state == STREAM_STATE_RECEIVING && host.availability.stream_state_time == 1700000000);
+	set.hosts.has_stream_availability = previous;
+}
+
 static void test_availability_modes(void) {
 	host_t host = {0};
 	ping_t ping = {0};
@@ -3113,6 +3137,7 @@ int main(int argc, char **argv) {
 	test_php_startup(argv[0]);
 	test_php_owned_shutdown();
 	test_host_status_transitions();
+	test_stream_host_metadata();
 	test_script_execution();
 	test_script_timeout_kills_descendants();
 	test_pclose_kills_descendants();
