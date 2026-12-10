@@ -363,10 +363,10 @@ void poll_host(int device_counter, int host_id, int host_thread, int host_data_i
 				"UNIX_TIMESTAMP(status_rec_date), status_last_error, "
 				"min_time, max_time, cur_time, avg_time, "
 				"total_polls, failed_polls, availability, snmp_sysUpTimeInstance, snmp_sysDescr, snmp_sysObjectID, "
-                "snmp_sysContact, snmp_sysName, snmp_sysLocation"
+                "snmp_sysContact, snmp_sysName, snmp_sysLocation%s"
 			" FROM host"
 			" WHERE id = %i"
-			" AND deleted = ''", host_id);
+			" AND deleted = ''", set.has_stream_availability ? ", stream_availability, stream_state, stream_state_time" : "", host_id);
 
 		/* data query structure for reindex detection */
 		snprintf(query4, BUFSIZE,
@@ -490,10 +490,10 @@ void poll_host(int device_counter, int host_id, int host_thread, int host_data_i
 				"UNIX_TIMESTAMP(status_rec_date), status_last_error, "
 				"min_time, max_time, cur_time, avg_time, "
 				"total_polls, failed_polls, availability, snmp_sysUpTimeInstance, snmp_sysDescr, snmp_sysObjectID, "
-				"snmp_sysContact, snmp_sysName, snmp_sysLocation"
+				"snmp_sysContact, snmp_sysName, snmp_sysLocation%s"
 			" FROM host"
 			" WHERE id = %i"
-			" AND deleted = ''", host_id);
+			" AND deleted = ''", set.has_stream_availability ? ", stream_availability, stream_state, stream_state_time" : "", host_id);
 
 		/* data query structure for reindex detection */
 		snprintf(query4, BUFSIZE,
@@ -695,6 +695,9 @@ void poll_host(int device_counter, int host_id, int host_thread, int host_data_i
 				host->snmp_sysContact[0]      = '\0';              // 34
 				host->snmp_sysName[0]         = '\0';              // 35
 				host->snmp_sysLocation[0]     = '\0';              // 36
+				host->stream_availability     = STREAM_AVAIL_NONE; // 37
+				host->stream_state            = STREAM_STATE_UNKNOWN; // 38
+				host->stream_state_time       = 0;                 // 39
 
 				/* populate host structure */
 				host->ignore_host = FALSE;
@@ -751,6 +754,12 @@ void poll_host(int device_counter, int host_id, int host_thread, int host_data_i
 				if (row[34] != NULL) db_escape(mysql, host->snmp_sysContact, sizeof(host->snmp_sysContact), row[34]);
 				if (row[35] != NULL) db_escape(mysql, host->snmp_sysName, sizeof(host->snmp_sysName), row[35]);
 				if (row[36] != NULL) db_escape(mysql, host->snmp_sysLocation, sizeof(host->snmp_sysLocation), row[36]);
+
+				if (set.has_stream_availability) {
+					if (row[37] != NULL) host->stream_availability = atoi(row[37]);
+					if (row[38] != NULL) host->stream_state        = atoi(row[38]);
+					if (row[39] != NULL) host->stream_state_time   = (time_t) atoll(row[39]);
+				}
 
 				/* correct max_oid bounds issues */
 				if ((host->max_oids == 0) || (host->max_oids > 100)) {

@@ -277,6 +277,16 @@
 #define AVAIL_SNMP_GET_NEXT 6
 #define AVAIL_STREAM 7
 
+/* host.stream_availability: how a Device's Stream data combines with its own check */
+#define STREAM_AVAIL_NONE 0
+#define STREAM_AVAIL_AND 1
+#define STREAM_AVAIL_OR 2
+
+/* host.stream_state: whether Stream data arrives, which the Stream plugin records */
+#define STREAM_STATE_UNKNOWN 0
+#define STREAM_STATE_RECEIVING 1
+#define STREAM_STATE_SILENT 2
+
 #define PING_ICMP 1
 #define PING_UDP 2
 #define PING_TCP 3
@@ -367,6 +377,7 @@ typedef struct config_struct {
 	int    end_host_id;
 	char   host_id_list[BIG_BUFSIZE];
 	int    has_device_0;
+	int    has_stream_availability;
 	/* database connection information */
 	char   db_host[BUFSIZE];
 	char   db_db[BUFSIZE];
@@ -547,6 +558,9 @@ typedef struct host_struct {
 	char   snmp_sysLocation[600];
 	int    max_oids;
 	int    availability_method;
+	int    stream_availability;
+	int    stream_state;
+	time_t stream_state_time;
 	int    ping_method;
 	int    ping_port;
 	int    ping_timeout;
