@@ -872,6 +872,33 @@ static void test_shared_waiter_does_not_read_while_another_thread_does(void **st
 	icmp_shared_unregister(&mine);
 }
 
+/* Where a condition variable cannot use the monotonic clock (macOS), the wait
+ * converts the monotonic deadline to the wall clock: it ends at the deadline,
+ * neither at once nor late. */
+static void test_wall_clock_waiter_times_out_at_the_deadline(void **state) {
+	icmp_waiter_t mine;
+	double started;
+	double waited;
+
+	(void) state;
+	make_waiter(&mine, 9);
+	assert_true(icmp_shared_register(&mine));
+	assert_int_equal(pthread_cond_destroy(&mine.wake), 0);
+	assert_int_equal(pthread_cond_init(&mine.wake, NULL), 0);
+	mine.monotonic = FALSE;
+	icmp_shared.reading = TRUE;
+
+	started = spine_monotonic_time();
+	assert_false(icmp_shared_await(&mine, started + 0.2));
+	waited = spine_monotonic_time() - started;
+	assert_true(waited >= 0.19 && waited < 1.0);
+	assert_false(mine.answered);
+
+	icmp_shared.reading = FALSE;
+	icmp_shared_unregister(&mine);
+	assert_null(icmp_waiters);
+}
+
 /* Under a flood one reply per lock cycle falls behind the queue. A reader must
    empty everything that is waiting and answer every waiter it finds. */
 static void test_shared_reader_drains_the_queue(void **state) {
@@ -1887,6 +1914,7 @@ int main(void) {
 		cmocka_unit_test_setup_teardown(test_shared_socket_timeout_unregisters, ping_reset, ping_teardown),
 		cmocka_unit_test_setup_teardown(test_shared_reply_for_another_waiter_is_handed_over, ping_reset, ping_teardown),
 		cmocka_unit_test_setup_teardown(test_shared_waiter_does_not_read_while_another_thread_does, ping_reset, ping_teardown),
+		cmocka_unit_test_setup_teardown(test_wall_clock_waiter_times_out_at_the_deadline, ping_reset, ping_teardown),
 		cmocka_unit_test_setup_teardown(test_shared_reader_drains_the_queue, ping_reset, ping_teardown),
 		cmocka_unit_test_setup_teardown(test_shared_wait_uses_the_monotonic_clock, ping_reset, ping_teardown),
 		cmocka_unit_test_setup_teardown(test_shared_reader_hands_over_on_leaving, ping_reset, ping_teardown),
