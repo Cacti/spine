@@ -1052,6 +1052,10 @@ static int fixture_response(void *handle, struct snmp_pdu *request, struct snmp_
  (*response)->errstat = SNMP_ERR_NOERROR;
  (*response)->errindex = 0;
  for (var = request->variables; var != NULL; var = var->next_variable) count++;
+ if (response_mode == 3 && count > 1) {
+  /* an agent that drops a multi-OID request but answers single gets */
+  snmp_free_pdu(*response); *response = NULL; snmp_free_pdu(request); return STAT_TIMEOUT;
+ }
  if (response_mode == 2 && count > 1) {
   (*response)->errstat = SNMP_ERR_TOOBIG;
  } else {
@@ -1149,6 +1153,10 @@ int main(void) {
  allocation_failure = 0;
  response_mode = 2;
  probe(10, 10, 11); /* An oversized batch retries each row individually. */
+ response_mode = 3;
+ /* A dropped batch is not retried: one multi-OID request, then single
+  * gets for all 30 rows instead of a timed out batch per 10 rows. */
+ probe(30, 10, 31);
  return 0;
 }
 '''
