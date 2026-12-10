@@ -49,12 +49,20 @@ if configure_case unsupported "CC=$configure_work/reject-c17"; then
     echo 'Unsupported GNU C17 compiler unexpectedly accepted' >&2; exit 1
 fi
 grep -q 'does not accept -std=gnu17' "$configure_work/unsupported/configure.log"
+# Stands in for a 32-bit target, whose time_t is 4 bytes: the time_t probe is
+# compiled with sizeof(int) in place of sizeof(time_t). A glibc 2.34 or later
+# target (SPINE_FAKE_GLIBC_TIME_BITS=1) widens time_t under -D_TIME_BITS=64;
+# an older one fails the glibc version probe.
 cat > "$configure_work/narrow-time" <<'EOF'
-#!/bin/sh
+#!/usr/bin/env bash
+widened=no
+if [[ ${SPINE_FAKE_GLIBC_TIME_BITS:-0} == 1 && " $* " == *" -D_TIME_BITS=64 "* ]]; then widened=yes; fi
 for argument do
-    case "$argument" in
-        *.c) if grep -q 'time_t_is_64_bit' "$argument"; then exit 1; fi;;
-    esac
+    [[ $argument == *.c ]] || continue
+    if [[ ${SPINE_FAKE_GLIBC_TIME_BITS:-0} != 1 ]] && grep -q '__GLIBC_MINOR__ < 34' "$argument"; then exit 1; fi
+    if [[ $widened == no ]] && grep -q 'time_t_is_64_bit' "$argument"; then
+        sed -i 's/sizeof(time_t)/sizeof(int)/' "$argument"
+    fi
 done
 exec gcc "$@"
 EOF
@@ -65,4 +73,6 @@ fi
 grep -q 'time_t is narrower than 64 bits' "$configure_work/narrow_time/configure.log"
 configure_case compatibility_time "CC=$configure_work/narrow-time" --disable-y2038-check
 grep -q 'timestamps will overflow' "$configure_work/compatibility_time/configure.log"
+configure_case glibc_time_bits SPINE_FAKE_GLIBC_TIME_BITS=1 "CC=$configure_work/narrow-time"
+grep -Eq '^CPPFLAGS =.*-D_TIME_BITS=64 -D_FILE_OFFSET_BITS=64' "$configure_work/glibc_time_bits/Makefile"
 printf '%s\n' 'C17 selection, caller overrides, hardening, fortify, connector and time_t validation passed'

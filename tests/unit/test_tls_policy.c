@@ -121,11 +121,32 @@ static void test_preferred_allows_plaintext_fallback(void **state) {
 #endif
 }
 
+/* Only TLS 1.2 and 1.3 are accepted as a minimum. The configuration reader
+ * stores no other value, so the policy is the last check before a caller
+ * could ask the connector for an older protocol; it refuses before setting
+ * any option. */
+static void test_unsupported_minimum_version_is_refused(void **state) {
+	MYSQL mysql = {0};
+	spine_database_config_t configuration = {0};
+	const int versions[] = {10, 11, 14};
+	size_t index;
+	(void) state;
+	configuration.tls_mode = SPINE_TLS_VERIFY_FULL;
+	memcpy(configuration.ssl_ca, "/fixture/ca.pem", sizeof("/fixture/ca.pem"));
+	for (index = 0; index < sizeof(versions) / sizeof(versions[0]); index++) {
+		configuration.tls_min_version = versions[index];
+		calls = fail_at = 0;
+		assert_false(db_apply_tls_policy(&mysql, &configuration));
+		assert_int_equal(calls, 0);
+	}
+}
+
 int main(void) {
 	const struct CMUnitTest tests[] = {
 		cmocka_unit_test(test_each_option_failure_stops_policy),
 		cmocka_unit_test(test_verification_callbacks_keep_requested_checks),
 		cmocka_unit_test(test_preferred_allows_plaintext_fallback),
+		cmocka_unit_test(test_unsupported_minimum_version_is_refused),
 	};
 	return cmocka_run_group_tests(tests, NULL, NULL);
 }

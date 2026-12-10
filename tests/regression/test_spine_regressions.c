@@ -2387,6 +2387,147 @@ static void test_cli_workers(MYSQL *source, const char *config) {
 	assert(database_count(source, "SELECT COUNT(*) FROM poller_time WHERE poller_id=1 AND end_time='0000-00-00 00:00:00'") == 1);
 }
 
+/* Runs ./spine as run_cli_poll() does, with what it prints captured in
+ * output, so the test can read what the binary logged. */
+static void run_cli_poll_captured(const char *config, const char *output, int expected) {
+	pid_t child = fork();
+	assert(child >= 0);
+	if (child == 0) {
+		int fd = open(output, O_WRONLY | O_CREAT | O_TRUNC, 0600);
+		if (fd < 0 || dup2(fd, STDOUT_FILENO) < 0 || dup2(fd, STDERR_FILENO) < 0) _exit(126);
+		(void) close(fd);
+		alarm(15);
+		execl("./spine", "spine", "--conf", config, "-p", "1", "-t", "2", "--mode=online", "-O", "poller_interval:5", "-O", "active_profiles:1", "-S", "-V", "2", NULL);
+		_exit(127);
+	}
+	int status;
+	assert(waitpid(child, &status, 0) == child);
+	printf("Spine executable exit: expected=%d raw_status=%d\n", expected, status);
+	fflush(stdout);
+	assert(WIFEXITED(status) && WEXITSTATUS(status) == expected);
+}
+
+/* Reads a small text file into a NUL-terminated buffer the caller frees. */
+static char *read_text_file(const char *path) {
+	FILE *file = fopen(path, "r");
+	assert(file != NULL);
+	char *contents = calloc(1, LRG_BUFSIZE * 4);
+	assert(contents != NULL);
+	size_t bytes = fread(contents, 1, LRG_BUFSIZE * 4 - 1, file);
+	assert(ferror(file) == 0 && fclose(file) == 0);
+	contents[bytes] = '\0';
+	return contents;
+}
+
+/* Writes a copy of config to the mkstemp() template copy, with extra
+ * directives appended. */
+static void write_config_copy(const char *config, char *copy, const char *extra) {
+	char *contents = read_text_file(config);
+	int fd = mkstemp(copy);
+	assert(fd >= 0);
+	FILE *file = fdopen(fd, "w");
+	assert(file != NULL);
+	assert(fputs(contents, file) >= 0 && fputs(extra, file) >= 0);
+	assert(fclose(file) == 0);
+	free(contents);
+}
+
+static void reset_cli_items(MYSQL *source) {
+	assert(db_insert(source, LOCAL, "DELETE FROM poller_time WHERE poller_id=1"));
+	assert(db_insert(source, LOCAL, "DELETE FROM poller_output"));
+	assert(db_insert(source, LOCAL, "DELETE FROM poller_item"));
+}
+
+/* The script resource policy through the binary. Without a policy the value
+ * a script printed is kept whatever its exit status. With a CPU limit the
+ * binary runs each script through its --internal-script-child entry, which
+ * sets the limit before the script starts, so an ordinary script still
+ * answers and sees the limit, while a failed exit or output past
+ * ScriptMaxOutputBytes is U. */
+static void test_cli_script_policy(MYSQL *source, const char *config) {
+	char limited[] = "spine-cli-limits-XXXXXX";
+	write_config_copy(config, limited, "ScriptMaxOutputBytes 8\nScriptCpuSeconds 5\n");
+	reset_cli_items(source);
+	assert(db_insert(source, LOCAL, "INSERT INTO poller_item (local_data_id,host_id,poller_id,action,arg1,rrd_name) VALUES "
+									"(711,42,1,1,'/usr/bin/printf 123','within'),"
+									"(712,42,1,1,'/bin/sh -c ''printf 42; exit 7''','failed'),"
+									"(713,42,1,1,'/usr/bin/printf 123456789','overrun'),"
+									"(714,42,1,1,'/bin/sh -c ''ulimit -t''','cpulimit')"));
+	run_cli_poll(config, "1", "2", "poller_interval:5", EXIT_SUCCESS);
+	assert(database_count(source, "SELECT COUNT(*) FROM poller_output WHERE (local_data_id=711 AND output='123') OR (local_data_id=712 AND output='42') OR (local_data_id=713 AND output='123456789') OR (local_data_id=714 AND output='U')") == 4);
+	assert(db_insert(source, LOCAL, "DELETE FROM poller_output"));
+	run_cli_poll(limited, "1", "2", "poller_interval:5", EXIT_SUCCESS);
+	assert(database_count(source, "SELECT COUNT(*) FROM poller_output WHERE (local_data_id=711 AND output='123') OR (local_data_id=712 AND output='U') OR (local_data_id=713 AND output='U') OR (local_data_id=714 AND output='5')") == 4);
+	reset_cli_items(source);
+	assert(unlink(limited) == 0);
+}
+
+/* A rejected write through the binary logs the statement's verb, table and
+ * SQLSTATE, never its text or the server's message, which can carry stored
+ * values. With Log_Format json every line the binary logs is one record. */
+static void test_cli_sql_error_log(MYSQL *source, const char *config) {
+	char json[] = "spine-cli-json-XXXXXX";
+	char output[sizeof(json) + 4];
+	write_config_copy(config, json, "Log_Format json\n");
+	spine_snprintf(output, sizeof(output), "%s.out", json);
+	reset_cli_items(source);
+	assert(db_insert(source, LOCAL, "INSERT INTO poller_item (local_data_id,host_id,poller_id,action,arg1,rrd_name) VALUES (731,42,1,1,'/usr/bin/printf 4242','rejected')"));
+	assert(db_insert(source, LOCAL, "CREATE TRIGGER reject_cli_output BEFORE INSERT ON poller_output FOR EACH ROW SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT='fixture_sql_message_secret'"));
+	run_cli_poll_captured(json, output, EXIT_FAILURE);
+	assert(db_insert(source, LOCAL, "DROP TRIGGER reject_cli_output"));
+	char *logged = read_text_file(output);
+	if (strstr(logged, "\"severity\":\"ERROR\",\"message\":\"ERROR: SQL Failed! Error:'1644', State:'45000', Statement:'INSERT poller_output'\"}") == NULL)
+		fprintf(stderr, "spine JSON log:\n%s\n", logged);
+	assert(strstr(logged, "\"severity\":\"ERROR\",\"message\":\"ERROR: SQL Failed! Error:'1644', State:'45000', Statement:'INSERT poller_output'\"}") != NULL);
+	assert(strstr(logged, "fixture_sql_message_secret") == NULL);
+	assert(strstr(logged, "INSERT INTO") == NULL && strstr(logged, "VALUES") == NULL);
+	for (char *line = strtok(logged, "\n"); line != NULL; line = strtok(NULL, "\n")) {
+		size_t length = strlen(line);
+		if (strncmp(line, "{\"timestamp\":\"", 14) != 0 || length < 2 || strcmp(line + length - 2, "\"}") != 0)
+			fprintf(stderr, "not a JSON log record: %s\n", line);
+		assert(strncmp(line, "{\"timestamp\":\"", 14) == 0 && length >= 2 && strcmp(line + length - 2, "\"}") == 0);
+		assert(strstr(line, ",\"severity\":\"") != NULL && strstr(line, ",\"message\":\"") != NULL);
+	}
+	free(logged);
+	reset_cli_items(source);
+	assert(unlink(output) == 0 && unlink(json) == 0);
+}
+
+/* SNMP values through the binary against the local agent. A multi-GET keeps
+ * each value with its own OID and reads a missing instance as U. A v1 agent
+ * answers a missing OID with an error, which is U too: an empty value would
+ * fail the reindex assertion and queue a reindex on every poll. */
+static void test_cli_snmp_values(MYSQL *source, const char *config, const char *agent) {
+	char escaped_agent[BUFSIZE];
+	char query[BUFSIZE];
+	db_escape(source, escaped_agent, sizeof(escaped_agent), agent);
+	reset_cli_items(source);
+	assert(db_insert(source, LOCAL, "DELETE FROM poller_reindex WHERE host_id=42"));
+	assert(db_insert(source, LOCAL, "DELETE FROM poller_command"));
+	for (int version = 2; version >= 1; version--) {
+		spine_snprintf(query, sizeof(query), "UPDATE host SET hostname='%s',snmp_version=%d,snmp_community='regression',snmp_port=1161,snmp_timeout=500,max_oids=10 WHERE id=42", escaped_agent, version);
+		assert(db_insert(source, LOCAL, query));
+		assert(db_insert(source, LOCAL, "DELETE FROM poller_item"));
+		spine_snprintf(query, sizeof(query), "INSERT INTO poller_item (local_data_id,host_id,poller_id,action,hostname,snmp_community,snmp_version,snmp_port,snmp_timeout,arg1,rrd_name) VALUES "
+											 "(741,42,1,0,'%s','regression',%d,1161,500,'.1.3.6.1.2.1.1.3.0','uptime'),"
+											 "(742,42,1,0,'%s','regression',%d,1161,500,'.1.3.6.1.2.1.1.999.0','missing'),"
+											 "(743,42,1,0,'%s','regression',%d,1161,500,'.1.3.6.1.2.1.1.8.0','lastchange')",
+			escaped_agent, version, escaped_agent, version, escaped_agent, version);
+		assert(db_insert(source, LOCAL, query));
+		if (version == 1) assert(db_insert(source, LOCAL, "INSERT INTO poller_reindex (host_id,data_query_id,action,op,assert_value,arg1) VALUES (42,9,0,'=','stored','.1.3.6.1.2.1.1.999.0')"));
+		assert(db_insert(source, LOCAL, "DELETE FROM poller_output"));
+		assert(db_insert(source, LOCAL, "DELETE FROM poller_time WHERE poller_id=1"));
+		run_cli_poll(config, "1", "2", "poller_interval:5", EXIT_SUCCESS);
+		assert(database_count(source, "SELECT COUNT(*) FROM poller_output WHERE local_data_id IN (741,743) AND output REGEXP '^[0-9]+$'") == 2);
+		assert(database_count(source, "SELECT COUNT(*) FROM poller_output WHERE local_data_id=742 AND output='U'") == 1);
+	}
+	assert(database_count(source, "SELECT COUNT(*) FROM poller_command WHERE command LIKE '42:9'") == 0);
+	assert(database_count(source, "SELECT COUNT(*) FROM poller_reindex WHERE host_id=42 AND assert_value='stored'") == 1);
+	assert(db_insert(source, LOCAL, "DELETE FROM poller_reindex WHERE host_id=42"));
+	assert(db_insert(source, LOCAL, "UPDATE host SET hostname='127.0.0.1',snmp_version=0,max_oids=10 WHERE id=42"));
+	reset_cli_items(source);
+}
+
 static void test_cli_transfer_exit(MYSQL *source) {
 	char database[80];
 	char username[80];
@@ -2433,6 +2574,10 @@ static void test_cli_transfer_exit(MYSQL *source) {
 	run_cli_poll(config, "2", "1", "poller_interval:5", EXIT_SUCCESS);
 	assert(database_count(&destination, "SELECT COUNT(*) FROM host WHERE id=42") == 1);
 	test_cli_workers(source, config);
+	test_cli_script_policy(source, config);
+	test_cli_sql_error_log(source, config);
+	const char *agent = getenv("SPINE_TEST_SNMP_HOST");
+	if (agent != NULL && agent[0] != '\0') test_cli_snmp_values(source, config, agent);
 	assert(unlink(config) == 0);
 	spine_snprintf(query, sizeof(query), "%s.log", config);
 	if (file_exists(query)) assert(unlink(query) == 0);

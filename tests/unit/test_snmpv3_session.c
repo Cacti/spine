@@ -90,8 +90,46 @@ static int capture_large_fd_select(int numfds, netsnmp_large_fd_set *readfds,
 	(void) writefds;
 	(void) exceptfds;
 	(void) timeout;
+	/* The wait for a reply must not hold the lock other v3 sessions need. */
+	assert_int_equal(thread_mutex_trylock(LOCK_SNMP), 0);
+	thread_mutex_unlock(LOCK_SNMP);
 	errno = v3_select_errno;
 	return v3_select_count;
+}
+
+static int v3_read_calls;
+static int v3_timeout_calls;
+
+/* Delivers the reply or timeout a real session would report from inside
+ * snmp_sess_read2() or snmp_sess_timeout(). */
+static void deliver_v3_outcome(void *sessp, int operation) {
+	struct snmp_session *session = capture_snmp_sess_session(sessp);
+	struct snmp_pdu *response = NULL;
+
+	assert_non_null(session->callback);
+	if (operation == NETSNMP_CALLBACK_OP_RECEIVED_MESSAGE) {
+		response = snmp_pdu_create(SNMP_MSG_RESPONSE);
+		assert_non_null(response);
+		response->reqid = 46;
+	}
+	assert_int_equal(session->callback(operation, session, 46, response, session->callback_magic), 1);
+	if (response != NULL) snmp_free_pdu(response);
+}
+
+/* Net-SNMP parses a v3 reply through USM, so the read holds LOCK_SNMP. */
+static int capture_snmp_sess_read2(void *sessp, netsnmp_large_fd_set *fdset) {
+	(void) fdset;
+	v3_read_calls++;
+	assert_int_equal(thread_mutex_trylock(LOCK_SNMP), EBUSY);
+	deliver_v3_outcome(sessp, NETSNMP_CALLBACK_OP_RECEIVED_MESSAGE);
+	return 0;
+}
+
+/* A retransmission rebuilds the v3 message, so the timeout holds it too. */
+static void capture_snmp_sess_timeout(void *sessp) {
+	v3_timeout_calls++;
+	assert_int_equal(thread_mutex_trylock(LOCK_SNMP), EBUSY);
+	deliver_v3_outcome(sessp, NETSNMP_CALLBACK_OP_TIMED_OUT);
 }
 
 static void capture_fdset_init(netsnmp_large_fd_set *fdset, int size) {
@@ -112,9 +150,13 @@ static void capture_fdset_cleanup(netsnmp_large_fd_set *fdset) {
 #define netsnmp_large_fd_set_select capture_large_fd_select
 #define netsnmp_large_fd_set_init capture_fdset_init
 #define netsnmp_large_fd_set_cleanup capture_fdset_cleanup
+#define snmp_sess_read2 capture_snmp_sess_read2
+#define snmp_sess_timeout capture_snmp_sess_timeout
 #include "../../src/snmp/session.c"
 #include "../../src/snmp/requests.c"
 #include "../../src/snmp/response.c"
+#undef snmp_sess_timeout
+#undef snmp_sess_read2
 #undef netsnmp_large_fd_set_cleanup
 #undef netsnmp_large_fd_set_init
 #undef netsnmp_large_fd_set_select
@@ -903,6 +945,44 @@ static void test_v3_wait_gives_up_on_a_hard_select_error(void **state) {
 	snmp_free_pdu(request);
 }
 
+/* A v3 request waits for its reply without LOCK_SNMP, so one slow device
+ * cannot stall other v3 sessions, and holds it only for the read or the
+ * timeout that enters USM. */
+static void test_v3_wait_locks_only_usm_work(void **state) {
+	host_t host = {0};
+	struct snmp_pdu *response = NULL;
+	int outcome;
+
+	(void) state;
+	captured_request_session.version = SNMP_VERSION_3;
+	host.snmp.session = &captured_request_session;
+	v3_send_result = 1;
+	v3_select_errno = 0;
+	for (outcome = 0; outcome < 2; outcome++) {
+		struct snmp_pdu *request = snmp_pdu_create(SNMP_MSG_GET);
+		int reads = v3_read_calls;
+		int timeouts = v3_timeout_calls;
+
+		assert_non_null(request);
+		v3_select_count = outcome == 0 ? 1 : 0;
+		assert_int_equal(snmp_synchronized_response(&host, request, &response), outcome == 0 ? STAT_SUCCESS : STAT_TIMEOUT);
+		assert_int_equal(v3_read_calls - reads, outcome == 0 ? 1 : 0);
+		assert_int_equal(v3_timeout_calls - timeouts, outcome == 0 ? 0 : 1);
+		if (outcome == 0) {
+			assert_non_null(response);
+			assert_int_equal(response->command, SNMP_MSG_RESPONSE);
+			snmp_free_pdu(response);
+			response = NULL;
+		} else {
+			assert_null(response);
+		}
+		assert_int_equal(thread_mutex_trylock(LOCK_SNMP), 0);
+		thread_mutex_unlock(LOCK_SNMP);
+		/* the fake session never took ownership of the request */
+		snmp_free_pdu(request);
+	}
+}
+
 static void test_failed_session_restores_lock_and_cancellation(void **state) {
 	const snmp_connection_t options = {.snmp_timeout = 0};
 	int original_state;
@@ -954,6 +1034,7 @@ int main(void) {
 		cmocka_unit_test_setup(test_v3_wait_rejects_a_non_response_pdu, session_reset),
 		cmocka_unit_test_setup(test_v3_wait_records_a_disconnect, session_reset),
 		cmocka_unit_test_setup(test_v3_wait_gives_up_on_a_hard_select_error, session_reset),
+		cmocka_unit_test_setup(test_v3_wait_locks_only_usm_work, session_reset),
 		cmocka_unit_test_setup(test_failed_session_restores_lock_and_cancellation, session_reset),
 		cmocka_unit_test_setup(test_single_request_transport_and_response_contracts, session_reset),
 		cmocka_unit_test_setup(test_count_ignores_host_only_for_transport_failures, session_reset),
