@@ -67,6 +67,9 @@ jobs:
         run: |
           python3 tests/backport_contracts.py
 
+      - name: Test script process ownership and cleanup
+        run: make check
+
       - name: Test polling failures, partitions, and query budget
         env:
           SPINE_TEST_CACTI_ROOT: ${{ github.workspace }}/.cacti-test-source
