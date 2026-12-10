@@ -559,6 +559,7 @@ typedef struct host_struct {
 	int    availability_method;
 	int    stream_availability;
 	int    stream_state;
+	time_t stream_state_time;
 	int    ping_method;
 	int    ping_port;
 	int    ping_timeout;

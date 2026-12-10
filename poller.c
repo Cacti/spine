@@ -365,7 +365,7 @@ void poll_host(int device_counter, int host_id, int host_thread, int host_data_i
                 "snmp_sysContact, snmp_sysName, snmp_sysLocation%s"
 			" FROM host"
 			" WHERE id = %i"
-			" AND deleted = ''", set.has_stream_availability ? ", stream_availability, stream_state" : "", host_id);
+			" AND deleted = ''", set.has_stream_availability ? ", stream_availability, stream_state, stream_state_time" : "", host_id);
 
 		/* data query structure for reindex detection */
 		snprintf(query4, BUFSIZE,
@@ -492,7 +492,7 @@ void poll_host(int device_counter, int host_id, int host_thread, int host_data_i
 				"snmp_sysContact, snmp_sysName, snmp_sysLocation%s"
 			" FROM host"
 			" WHERE id = %i"
-			" AND deleted = ''", set.has_stream_availability ? ", stream_availability, stream_state" : "", host_id);
+			" AND deleted = ''", set.has_stream_availability ? ", stream_availability, stream_state, stream_state_time" : "", host_id);
 
 		/* data query structure for reindex detection */
 		snprintf(query4, BUFSIZE,
@@ -696,6 +696,7 @@ void poll_host(int device_counter, int host_id, int host_thread, int host_data_i
 				host->snmp_sysLocation[0]     = '\0';              // 36
 				host->stream_availability     = STREAM_AVAIL_NONE; // 37
 				host->stream_state            = STREAM_STATE_UNKNOWN; // 38
+				host->stream_state_time       = 0;                 // 39
 
 				/* populate host structure */
 				host->ignore_host = FALSE;
@@ -756,6 +757,7 @@ void poll_host(int device_counter, int host_id, int host_thread, int host_data_i
 				if (set.has_stream_availability) {
 					if (row[37] != NULL) host->stream_availability = atoi(row[37]);
 					if (row[38] != NULL) host->stream_state        = atoi(row[38]);
+					if (row[39] != NULL) host->stream_state_time   = (time_t) atoll(row[39]);
 				}
 
 				/* correct max_oid bounds issues */
