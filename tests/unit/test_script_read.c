@@ -214,6 +214,21 @@ static void test_interrupted_read_is_retried(void **state) {
 	assert_int_equal(php_processes[0].php_state, PHP_READY);
 }
 
+/* A script server that exits before answering leaves the slot BUSY. */
+static void test_end_of_file_before_a_response_is_a_failure(void **state) {
+	char *result;
+
+	(void) state;
+	close(pipe_fds[1]);
+	pipe_fds[1] = -1;
+
+	result = php_read_response(0, "poll 1", FALSE, 5);
+	assert_non_null(result);
+	assert_string_equal(result, "U");
+	free(result);
+	assert_int_equal(php_processes[0].php_state, PHP_BUSY);
+}
+
 static void test_descriptor_missing_from_the_ready_set_is_a_failure(void **state) {
 	char *result;
 
@@ -309,6 +324,7 @@ int main(void) {
 		cmocka_unit_test_setup_teardown(test_interrupted_select_gives_up_when_the_timeout_is_spent, read_setup, read_teardown),
 		cmocka_unit_test_setup_teardown(test_interrupted_select_past_the_timeout_does_not_retry, read_setup, read_teardown),
 		cmocka_unit_test_setup_teardown(test_interrupted_read_is_retried, read_setup, read_teardown),
+		cmocka_unit_test_setup_teardown(test_end_of_file_before_a_response_is_a_failure, read_setup, read_teardown),
 		cmocka_unit_test_setup_teardown(test_descriptor_missing_from_the_ready_set_is_a_failure, read_setup, read_teardown),
 		cmocka_unit_test_setup_teardown(test_banner_follows_skipped_lines, read_setup, read_teardown),
 		cmocka_unit_test_setup_teardown(test_banner_search_is_bounded, read_setup, read_teardown),
