@@ -261,7 +261,7 @@ void update_host_status(int status, host_t *host, const ping_t *ping, int availa
 	 * Stream plugin refreshes the state every polling cycle, so one it has not
 	 * refreshed for two, as when the plugin is disabled, is not known. */
 	int interval = set.poller.poller_interval > 0 ? set.poller.poller_interval : 300;
-	bool stream_fresh = host->availability.stream_state_time > 0 && time(NULL) - host->availability.stream_state_time <= 2 * interval;
+	bool stream_fresh = host->availability.stream_state_time > 0 && time(NULL) - host->availability.stream_state_time <= 2 * (time_t) interval;
 	if (availability_method != AVAIL_STREAM && stream_fresh) {
 		if (host->availability.stream_availability == STREAM_AVAIL_AND && status == HOST_UP && host->availability.stream_state == STREAM_STATE_SILENT) {
 			status      = HOST_DOWN;
