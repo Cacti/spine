@@ -16,8 +16,9 @@
 
 #define SCRIPT_SERVER "./tests/support/php_test_server"
 
-/* Device 0 data sources and the output_regex column change how the poller
- * selects and stores work, so startup has to notice both. */
+/* Device 0 data sources, the output_regex column and the Stream Availability
+ * columns change how the poller selects and stores work, so startup has to
+ * notice them. */
 static void test_startup_database_detection(MYSQL *mysql) {
 	MYSQL local;
 	MYSQL remote;
@@ -27,21 +28,24 @@ static void test_startup_database_detection(MYSQL *mysql) {
 
 	assert(db_insert(mysql, LOCAL, "INSERT INTO poller_item (local_data_id,host_id,poller_id,action) VALUES (951,0,1,1)"));
 	assert(db_insert(mysql, LOCAL, "ALTER TABLE poller_item ADD COLUMN output_regex varchar(255) NOT NULL DEFAULT ''"));
+	assert(db_insert(mysql, LOCAL, "ALTER TABLE host ADD COLUMN stream_availability tinyint unsigned NOT NULL DEFAULT 0, ADD COLUMN stream_state tinyint unsigned NOT NULL DEFAULT 0, ADD COLUMN stream_state_time int unsigned NOT NULL DEFAULT 0"));
 	set.poller.threads = 1;
 	set.poller.poller_id = 1;
 	set.poller.mode = REMOTE_OFFLINE;
 	set.hosts.has_device_0 = FALSE;
 	set.hosts.has_output_regex = FALSE;
+	set.hosts.has_stream_availability = FALSE;
 
 	mode = initialize_main_database(&local, &remote);
 	assert(mode == LOCAL);
-	assert(set.hosts.has_device_0 && set.hosts.has_output_regex);
+	assert(set.hosts.has_device_0 && set.hosts.has_output_regex && set.hosts.has_stream_availability);
 
 	db_close_connection_pool(LOCAL);
 	free(db_pool_local);
 	db_pool_local = previous_pool;
 	db_disconnect(&local);
 	assert(db_insert(mysql, LOCAL, "ALTER TABLE poller_item DROP COLUMN output_regex"));
+	assert(db_insert(mysql, LOCAL, "ALTER TABLE host DROP COLUMN stream_availability, DROP COLUMN stream_state, DROP COLUMN stream_state_time"));
 	assert(db_insert(mysql, LOCAL, "DELETE FROM poller_item WHERE local_data_id=951"));
 	set = previous;
 }
