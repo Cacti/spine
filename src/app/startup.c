@@ -225,6 +225,16 @@ int initialize_main_database(MYSQL *mysql, MYSQL *mysqlr) {
 		SPINE_LOG_DEBUG(("DEBUG: poller_item.output_regex column detected"));
 	}
 
+	/* check if host has the Stream Availability columns (added in Cacti 1.3.0) */
+	int has_stream_availability = db_column_exists(mysql, LOCAL, "host", "stream_availability");
+	int has_stream_state = db_column_exists(mysql, LOCAL, "host", "stream_state");
+	int has_stream_state_time = db_column_exists(mysql, LOCAL, "host", "stream_state_time");
+	if (has_stream_availability < 0 || has_stream_state < 0 || has_stream_state_time < 0) die("FATAL: Unable to inspect the host table");
+	if (has_stream_availability && has_stream_state && has_stream_state_time) {
+		set.hosts.has_stream_availability = TRUE;
+		SPINE_LOG_DEBUG(("DEBUG: host Stream Availability columns detected"));
+	}
+
 	/* Since MySQL 5.7 the sql_mode defaults are too strict for cacti. The
 	 * same policy as the pool, which a reconnect of this handle reapplies. */
 	if (!db_set_session_mode(mysql)) die("FATAL: Unable to configure the database session");
