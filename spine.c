@@ -950,8 +950,9 @@ static int initialize_main_database(MYSQL *mysql, MYSQL *mysqlr) {
 	/* check if host has the Stream Availability columns (added in Cacti 1.3.0) */
 	int has_stream_availability = db_column_exists(mysql, LOCAL, "host", "stream_availability");
 	int has_stream_state        = db_column_exists(mysql, LOCAL, "host", "stream_state");
-	if (has_stream_availability < 0 || has_stream_state < 0) die("FATAL: Unable to inspect the host table");
-	if (has_stream_availability && has_stream_state) {
+	int has_stream_state_time   = db_column_exists(mysql, LOCAL, "host", "stream_state_time");
+	if (has_stream_availability < 0 || has_stream_state < 0 || has_stream_state_time < 0) die("FATAL: Unable to inspect the host table");
+	if (has_stream_availability && has_stream_state && has_stream_state_time) {
 		set.hosts.has_stream_availability = TRUE;
 		SPINE_LOG_DEBUG(("DEBUG: host Stream Availability columns detected"));
 	}

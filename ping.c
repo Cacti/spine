@@ -1930,14 +1930,20 @@ void update_host_status(int status, host_t *host, const ping_t *ping, int availa
 	snprintf(current_date, sizeof(current_date), "%lu", time(NULL));
 	bool issue_log_message;
 	bool stream_down = false;
+	bool stream_up   = false;
 	/* Stream Availability combines the Device's own check with its Stream data:
-	 * And is down while that data is silent, Or is up while it arrives. */
-	if (availability_method != AVAIL_STREAM) {
+	 * And is down while that data is silent, Or is up while it arrives.  The
+	 * Stream plugin refreshes the state every polling cycle, so one it has not
+	 * refreshed for two, as when the plugin is disabled, is not known. */
+	int interval = set.poller.poller_interval > 0 ? set.poller.poller_interval : 300;
+	bool stream_fresh = host->availability.stream_state_time > 0 && time(NULL) - host->availability.stream_state_time <= 2 * interval;
+	if (availability_method != AVAIL_STREAM && stream_fresh) {
 		if (host->availability.stream_availability == STREAM_AVAIL_AND && status == HOST_UP && host->availability.stream_state == STREAM_STATE_SILENT) {
 			status      = HOST_DOWN;
 			stream_down = true;
 		} else if (host->availability.stream_availability == STREAM_AVAIL_OR && status == HOST_DOWN && host->availability.stream_state == STREAM_STATE_RECEIVING) {
-			status = HOST_UP;
+			status    = HOST_UP;
+			stream_up = true;
 		}
 	}
 	host->statistics.total_polls++;
@@ -1949,7 +1955,8 @@ void update_host_status(int status, host_t *host, const ping_t *ping, int availa
 		}
 		issue_log_message = host_failure_transition(host, current_date);
 	} else {
-		host_response_statistics(host, host_response_time(host, ping, availability_method));
+		/* An Up the Stream data made has no response time of its own. */
+		if (!stream_up) host_response_statistics(host, host_response_time(host, ping, availability_method));
 		issue_log_message = host_recovery_transition(host, current_date);
 	}
 	host->statistics.availability = 100.0 * (host->statistics.total_polls - host->statistics.failed_polls) / host->statistics.total_polls;

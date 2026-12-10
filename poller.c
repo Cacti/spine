@@ -268,7 +268,7 @@ void poller_prepare_queries(poller_queries_t *queries, int host_id, int host_thr
 		"UNIX_TIMESTAMP(status_fail_date), UNIX_TIMESTAMP(status_rec_date), status_last_error, min_time, max_time, "
 		"cur_time, avg_time, total_polls, failed_polls, availability, snmp_sysUpTimeInstance, snmp_sysDescr, snmp_sysObjectID, "
 		"snmp_sysContact, snmp_sysName, snmp_sysLocation%s FROM host WHERE id = %i AND deleted = ''",
-		set.hosts.has_stream_availability ? ", stream_availability, stream_state" : "", host_id);
+		set.hosts.has_stream_availability ? ", stream_availability, stream_state, stream_state_time" : "", host_id);
 	spine_snprintf(queries->reindex, sizeof(queries->reindex),
 		"SELECT SQL_NO_CACHE data_query_id, action, op, assert_value, arg1 FROM poller_reindex WHERE host_id = %i", host_id);
 	spine_snprintf(queries->schedule, sizeof(queries->schedule),
@@ -328,6 +328,7 @@ static void host_metadata_defaults(host_t *host) {
 	host->system.snmp_sysLocation[0]     = '\0';              // 36
 	host->availability.stream_availability = STREAM_AVAIL_NONE;    // 37
 	host->availability.stream_state        = STREAM_STATE_UNKNOWN; // 38
+	host->availability.stream_state_time   = 0;                    // 39
 }
 
 static void host_metadata_connection(host_t *host, MYSQL_ROW row) {
@@ -396,6 +397,7 @@ static void host_metadata_system(host_t *host, MYSQL_ROW row, MYSQL *mysql) {
 	if (set.hosts.has_stream_availability) {
 		if (row[37] != NULL) host->availability.stream_availability = atoi(row[37]);
 		if (row[38] != NULL) host->availability.stream_state        = atoi(row[38]);
+		if (row[39] != NULL) host->availability.stream_state_time   = (time_t) atoll(row[39]);
 	}
 }
 
