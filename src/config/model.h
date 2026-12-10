@@ -55,6 +55,7 @@ typedef struct {
 	char host_id_list[BIG_BUFSIZE];
 	int has_device_0;
 	int has_output_regex;
+	int has_stream_availability;
 } spine_hosts_config_t;
 
 /* Database configuration and runtime state. */

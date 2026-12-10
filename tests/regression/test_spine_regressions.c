@@ -2841,6 +2841,68 @@ static void test_host_status_transitions(void) {
 			}
 		}
 	}
+	/* Stream Availability: And is down while the Stream data is silent, and
+	 * says why; Or is up while it arrives; Stream Devices keep their result. */
+	host_t streamed = {0};
+	streamed.snmp.profile.version = 3;
+	streamed.state.status = HOST_UP;
+	streamed.availability.stream_availability = STREAM_AVAIL_AND;
+	streamed.availability.stream_state = STREAM_STATE_SILENT;
+	streamed.availability.stream_state_time = time(NULL);
+	update_host_status(HOST_UP, &streamed, &ping, AVAIL_SNMP);
+	assert(streamed.statistics.failed_polls == 1 && streamed.state.status == HOST_UP);
+	assert(strcmp(streamed.state.status_last_error, "No Stream data has arrived within the Stream timeout") == 0);
+	update_host_status(HOST_UP, &streamed, &ping, AVAIL_SNMP);
+	assert(streamed.state.status == HOST_DOWN);
+	streamed.availability.stream_state = STREAM_STATE_RECEIVING;
+	update_host_status(HOST_UP, &streamed, &ping, AVAIL_SNMP);
+	assert(streamed.state.status == HOST_RECOVERING && streamed.statistics.failed_polls == 2);
+	streamed.availability.stream_state = STREAM_STATE_UNKNOWN;
+	update_host_status(HOST_UP, &streamed, &ping, AVAIL_SNMP);
+	assert(streamed.statistics.failed_polls == 2);
+	host_t either = {0};
+	either.snmp.profile.version = 3;
+	either.state.status = HOST_UP;
+	either.availability.stream_availability = STREAM_AVAIL_OR;
+	either.availability.stream_state = STREAM_STATE_RECEIVING;
+	either.availability.stream_state_time = time(NULL);
+	either.statistics.min_time = 1000;
+	update_host_status(HOST_DOWN, &either, &ping, AVAIL_PING);
+	assert(either.statistics.failed_polls == 0 && either.state.status == HOST_UP);
+	/* the failed check's response time is not recorded for an Up the Stream data made */
+	assert(either.statistics.min_time == 1000 && either.statistics.cur_time == 0 && either.statistics.avg_time == 0);
+	/* nor does the Stream-only Up halve the first measured response time in the average */
+	ping_t measured = ping;
+	snprintf(measured.ping_status, sizeof(measured.ping_status), "4");
+	update_host_status(HOST_UP, &either, &measured, AVAIL_PING);
+	assert(either.statistics.total_polls == 2 && either.statistics.avg_time == 4 && either.statistics.cur_time == 4);
+	either.availability.stream_state = STREAM_STATE_SILENT;
+	update_host_status(HOST_DOWN, &either, &ping, AVAIL_PING);
+	assert(either.statistics.failed_polls == 1);
+	host_t fed = {0};
+	fed.availability.stream_availability = STREAM_AVAIL_AND;
+	fed.availability.stream_state = STREAM_STATE_SILENT;
+	fed.availability.stream_state_time = time(NULL);
+	update_host_status(HOST_UP, &fed, &ping, AVAIL_STREAM);
+	assert(fed.statistics.failed_polls == 0);
+	/* a state the plugin stopped refreshing, as when it is disabled, changes nothing */
+	int previous_interval = set.poller.poller_interval;
+	set.poller.poller_interval = 60;
+	host_t stale = {0};
+	stale.snmp.profile.version = 3;
+	stale.state.status = HOST_UP;
+	stale.availability.stream_availability = STREAM_AVAIL_AND;
+	stale.availability.stream_state = STREAM_STATE_SILENT;
+	stale.availability.stream_state_time = time(NULL) - 121;
+	update_host_status(HOST_UP, &stale, &ping, AVAIL_SNMP);
+	assert(stale.statistics.failed_polls == 0 && stale.state.status == HOST_UP);
+	stale.availability.stream_state_time = 0;
+	update_host_status(HOST_UP, &stale, &ping, AVAIL_SNMP);
+	assert(stale.statistics.failed_polls == 0);
+	stale.availability.stream_state_time = time(NULL) - 100;
+	update_host_status(HOST_UP, &stale, &ping, AVAIL_SNMP);
+	assert(stale.statistics.failed_polls == 1);
+	set.poller.poller_interval = previous_interval;
 	set = previous;
 }
 

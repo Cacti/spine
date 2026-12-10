@@ -62,8 +62,8 @@ void poller_prepare_queries(poller_queries_t *queries, int host_id, int host_thr
 		"availability_method, ping_method, ping_port, ping_timeout, ping_retries, status, status_event_count, "
 		"UNIX_TIMESTAMP(status_fail_date), UNIX_TIMESTAMP(status_rec_date), status_last_error, min_time, max_time, "
 		"cur_time, avg_time, total_polls, failed_polls, availability, snmp_sysUpTimeInstance, snmp_sysDescr, snmp_sysObjectID, "
-		"snmp_sysContact, snmp_sysName, snmp_sysLocation FROM host WHERE id = %i AND deleted = ''",
-		host_id);
+		"snmp_sysContact, snmp_sysName, snmp_sysLocation%s FROM host WHERE id = %i AND deleted = ''",
+		set.hosts.has_stream_availability ? ", stream_availability, stream_state, stream_state_time" : "", host_id);
 	spine_snprintf(queries->reindex, sizeof(queries->reindex),
 		"SELECT SQL_NO_CACHE data_query_id, action, op, assert_value, arg1 FROM poller_reindex WHERE host_id = %i", host_id);
 	spine_snprintf(queries->schedule, sizeof(queries->schedule),

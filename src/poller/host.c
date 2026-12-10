@@ -58,6 +58,9 @@ static void host_metadata_defaults(host_t *host) {
 	host->system.snmp_sysContact[0] = '\0'; // 34
 	host->system.snmp_sysName[0] = '\0'; // 35
 	host->system.snmp_sysLocation[0] = '\0'; // 36
+	host->availability.stream_availability = STREAM_AVAIL_NONE; // 37
+	host->availability.stream_state = STREAM_STATE_UNKNOWN; // 38
+	host->availability.stream_state_time = 0; // 39
 }
 
 static void host_metadata_connection(host_t *host, MYSQL_ROW row) {
@@ -122,6 +125,12 @@ static void host_metadata_system(host_t *host, MYSQL_ROW row, MYSQL *mysql) {
 	if (row[34] != NULL) db_escape(mysql, host->system.snmp_sysContact, sizeof(host->system.snmp_sysContact), row[34]);
 	if (row[35] != NULL) db_escape(mysql, host->system.snmp_sysName, sizeof(host->system.snmp_sysName), row[35]);
 	if (row[36] != NULL) db_escape(mysql, host->system.snmp_sysLocation, sizeof(host->system.snmp_sysLocation), row[36]);
+
+	if (set.hosts.has_stream_availability) {
+		if (row[37] != NULL) host->availability.stream_availability = atoi(row[37]);
+		if (row[38] != NULL) host->availability.stream_state = atoi(row[38]);
+		if (row[39] != NULL) host->availability.stream_state_time = (time_t) atoll(row[39]);
+	}
 }
 
 
