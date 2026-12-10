@@ -1503,7 +1503,7 @@ static void test_reap_retries_an_interrupted_wait(void **state) {
 	forced_waitpid_error_count = 3;
 	forced_waitpid_error_calls = 0;
 
-	result = spine_reap_child_bounded(pid, &pstat, NFT_PCLOSE_SPIN_ATTEMPTS + 20);
+	result = reap_bounded(pid, &pstat, NFT_PCLOSE_SPIN_ATTEMPTS + 20);
 
 	forced_waitpid_error_pid = -1;
 	forced_waitpid_error_count = 0;
