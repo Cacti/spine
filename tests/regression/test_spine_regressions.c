@@ -2528,6 +2528,39 @@ static void test_cli_snmp_values(MYSQL *source, const char *config, const char *
 	reset_cli_items(source);
 }
 
+/* Concurrent processes split the devices, so device 0 belongs only to a run
+ * whose selection covers it. A count script that fails answers U, which must
+ * not queue a reindex, while one that answers a different count does. */
+static void test_cli_device_scope_and_counts(MYSQL *source, const char *config) {
+	reset_cli_items(source);
+	assert(db_insert(source, LOCAL, "INSERT INTO poller_item (local_data_id,host_id,poller_id,action,arg1,rrd_name) VALUES "
+									"(751,0,1,1,'/usr/bin/printf 7','device0'),"
+									"(752,42,1,1,'/usr/bin/printf 8','device42')"));
+	run_cli_poll_profile(config, "1", "2", "poller_interval:5", "active_profiles:1", "42", EXIT_SUCCESS);
+	assert(database_count(source, "SELECT COUNT(*) FROM poller_output WHERE local_data_id=752 AND output='8'") == 1);
+	assert(database_count(source, "SELECT COUNT(*) FROM poller_output WHERE local_data_id=751") == 0);
+	assert(db_insert(source, LOCAL, "DELETE FROM poller_output"));
+	assert(db_insert(source, LOCAL, "DELETE FROM poller_time WHERE poller_id=1"));
+	run_cli_poll(config, "1", "2", "poller_interval:5", EXIT_SUCCESS);
+	assert(database_count(source, "SELECT COUNT(*) FROM poller_output WHERE (local_data_id=751 AND output='7') OR (local_data_id=752 AND output='8')") == 2);
+
+	reset_cli_items(source);
+	assert(db_insert(source, LOCAL, "DELETE FROM poller_command"));
+	assert(db_insert(source, LOCAL, "DELETE FROM poller_reindex WHERE host_id=42"));
+	assert(db_insert(source, LOCAL, "INSERT INTO poller_item (local_data_id,host_id,poller_id,action,arg1,rrd_name) VALUES (753,42,1,1,'/usr/bin/printf 9','counted')"));
+	assert(db_insert(source, LOCAL, "INSERT INTO poller_reindex (host_id,data_query_id,action,op,assert_value,arg1) VALUES "
+									"(42,10,11,'=','3','/bin/sh -c ''exit 3'''),"
+									"(42,11,11,'=','3','/bin/sh -c ''echo a; echo b''')"));
+	run_cli_poll(config, "1", "2", "poller_interval:5", EXIT_SUCCESS);
+	assert(database_count(source, "SELECT COUNT(*) FROM poller_output WHERE local_data_id=753 AND output='9'") == 1);
+	assert(database_count(source, "SELECT COUNT(*) FROM poller_command WHERE command='42:10'") == 0);
+	assert(database_count(source, "SELECT COUNT(*) FROM poller_reindex WHERE host_id=42 AND data_query_id=10 AND assert_value='3'") == 1);
+	assert(database_count(source, "SELECT COUNT(*) FROM poller_command WHERE command='42:11'") == 1);
+	assert(db_insert(source, LOCAL, "DELETE FROM poller_command"));
+	assert(db_insert(source, LOCAL, "DELETE FROM poller_reindex WHERE host_id=42"));
+	reset_cli_items(source);
+}
+
 static void test_cli_transfer_exit(MYSQL *source) {
 	char database[80];
 	char username[80];
@@ -2576,6 +2609,7 @@ static void test_cli_transfer_exit(MYSQL *source) {
 	test_cli_workers(source, config);
 	test_cli_script_policy(source, config);
 	test_cli_sql_error_log(source, config);
+	test_cli_device_scope_and_counts(source, config);
 	const char *agent = getenv("SPINE_TEST_SNMP_HOST");
 	if (agent != NULL && agent[0] != '\0') test_cli_snmp_values(source, config, agent);
 	assert(unlink(config) == 0);
