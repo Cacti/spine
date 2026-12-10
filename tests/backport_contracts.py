@@ -612,12 +612,13 @@ static void normalize_poll_result(char *text,size_t capacity){(void)text;(void)c
 typedef void (*flush_t)(host_t*,target_t*,snmp_oids_t*,int,int);
 int main(void){flush_t flush[]={flush0,flush1,flush2};size_t n;
  for(n=0;n<3;n++){host_t host={0};target_t items[3]={0};snmp_oids_t oids[3]={0};int i;
-  const char *values[]={"42","a:1 b:2","2024-01-05"};
-  for(i=0;i<3;i++){oids[i].array_position=i;strcpy(oids[i].result,values[i]);}
-  flush[n](&host,items,oids,3,TRUE);
+  const char *values[]={"42","a:1 b:2"};
+  for(i=0;i<2;i++){oids[i].array_position=i;strcpy(oids[i].result,values[i]);}
+  flush[n](&host,items,oids,2,TRUE);
   assert(strcmp(items[0].result,"U")==0);assert(strcmp(items[1].result,"a:1 b:2")==0);
-  /* a date is not hex: it is stored as U, never as 0 */
-  assert(strcmp(items[2].result,"U")==0);
+  /* a date is not hex: it is stored as U, never as 0. Without the spike
+   * kill, so the U can only come from the hex check. */
+  strcpy(oids[0].result,"2024-01-05");flush[n](&host,items,oids,1,FALSE);assert(strcmp(items[0].result,"U")==0);
   strcpy(oids[0].result,"42");flush[n](&host,items,oids,1,FALSE);assert(strcmp(items[0].result,"42")==0);}
  return 0;}
 ''')
@@ -774,7 +775,7 @@ int main(void){double took;
 sql = (root / 'sql.c').read_text()
 run('maintenance-session-mode-contract', '#include "common.h"\n#include "spine.h"\n' + '''
 config_t set;pool_t *db_pool_local,*db_pool_remote;
-static char pooled[LRG_BUFSIZE],reconnected[LRG_BUFSIZE];static unsigned long thread_id=1;
+static char pooled[LRG_BUFSIZE],reconnected[LRG_BUFSIZE];static unsigned long thread_id=1;static int insert_types;
 int spine_log(const char *format,...){(void)format;return TRUE;}
 void die(const char *format,...){(void)format;abort();}
 unsigned int sleep(unsigned int seconds){(void)seconds;return 0;}
@@ -782,12 +783,15 @@ unsigned long mysql_thread_id(MYSQL *mysql){(void)mysql;return thread_id;}
 int mysql_ping(MYSQL *mysql){(void)mysql;thread_id++;return 0;}
 static int db_tls_expected(int type){(void)type;return FALSE;}
 int mysql_query(MYSQL *mysql,const char *query){(void)mysql;if(strstr(query,"sql_mode")){strcat(reconnected,query);strcat(reconnected,"\\n");}return 0;}
-int db_insert(MYSQL *mysql,int type,const char *query){(void)mysql;(void)type;strcat(pooled,query);strcat(pooled,"\\n");return TRUE;}
+int db_insert(MYSQL *mysql,int type,const char *query){(void)mysql;insert_types|=1<<type;strcat(pooled,query);strcat(pooled,"\\n");return TRUE;}
 void db_connect(int type,MYSQL *mysql){(void)type;(void)mysql;}
 ''' + function(sql, 'static void db_session_mode(') + '\n' + function(sql, 'int db_reconnect(') + '\n' + function(sql, 'void db_create_connection_pool(') + '''
-int main(void){MYSQL mysql;static pool_t pool[1];db_pool_local=pool;set.threads=1;
- db_create_connection_pool(LOCAL);assert(db_reconnect(&mysql,LOCAL,2013,"fixture")==TRUE);
- assert(strstr(reconnected,"'STRICT_TRANS_TABLES'")!=NULL);assert(strcmp(pooled,reconnected)==0);return 0;}
+int main(void){MYSQL mysql;static pool_t pool[1],remote[1];db_pool_local=pool;db_pool_remote=remote;set.threads=1;
+ db_create_connection_pool(LOCAL);assert(insert_types==1<<LOCAL);assert(db_reconnect(&mysql,LOCAL,2013,"fixture")==TRUE);
+ assert(strstr(reconnected,"'STRICT_TRANS_TABLES'")!=NULL);assert(strcmp(pooled,reconnected)==0);
+ /* the remote pool's session is set up on the remote server's connection type */
+ insert_types=0;pooled[0]='\\0';db_create_connection_pool(REMOTE);assert(insert_types==1<<REMOTE);
+ assert(strcmp(pooled,reconnected)==0);return 0;}
 ''')
 
 util = (root / 'util.c').read_text()
@@ -1048,6 +1052,10 @@ static int fixture_response(void *handle, struct snmp_pdu *request, struct snmp_
  (*response)->errstat = SNMP_ERR_NOERROR;
  (*response)->errindex = 0;
  for (var = request->variables; var != NULL; var = var->next_variable) count++;
+ if (response_mode == 3 && count > 1) {
+  /* an agent that drops a multi-OID request but answers single gets */
+  snmp_free_pdu(*response); *response = NULL; snmp_free_pdu(request); return STAT_TIMEOUT;
+ }
  if (response_mode == 2 && count > 1) {
   (*response)->errstat = SNMP_ERR_TOOBIG;
  } else {
@@ -1145,6 +1153,10 @@ int main(void) {
  allocation_failure = 0;
  response_mode = 2;
  probe(10, 10, 11); /* An oversized batch retries each row individually. */
+ response_mode = 3;
+ /* A dropped batch is not retried: one multi-OID request, then single
+  * gets for all 30 rows instead of a timed out batch per 10 rows. */
+ probe(30, 10, 31);
  return 0;
 }
 '''

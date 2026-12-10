@@ -482,12 +482,13 @@ class Polling(unittest.TestCase):
 
     def test_reindex_batch_timeout_gets_each_value_alone(self):
         # An agent that drops a request with many OIDs but answers each one
-        # alone: the batch times out, the single gets decide, and the device
-        # is polled.
+        # alone: the first batch times out, the single gets decide, and the
+        # device is polled.  The rows span three max_oids batches, but only
+        # the first is sent: a dropped batch is not retried for the device.
         self.seed(37, 1)
         values = {'.1.3.6.1.2.1.1.3.0': ('ticks', 500000)}
         rows = []
-        for i in range(1, 6):
+        for i in range(1, 31):
             values['.1.3.6.1.2.1.2.2.1.1.' + str(i)] = ('int', i)
             rows.append(f"(1,1,0,'=','{i}','.1.3.6.1.2.1.2.2.1.1.{i}')")
         agent = self.snmp_agent(values, availability=0, max_oids=10, drop_multi=True)
@@ -495,7 +496,8 @@ class Polling(unittest.TestCase):
         self.run_spine()
         self.check_complete()
         self.assertEqual(self.sql('SELECT COUNT(*) FROM poller_command;'), '0')
-        for i in range(1, 6):
+        self.assertEqual([len(r) for r in agent.requests if len(r) > 1], [10], agent.requests)
+        for i in range(1, 31):
             self.assertGreaterEqual(agent.requests.count(['.1.3.6.1.2.1.2.2.1.1.' + str(i)]), 1, agent.requests)
 
     def test_reindex_error_status_gets_each_value_alone(self):

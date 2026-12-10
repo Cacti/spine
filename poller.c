@@ -143,6 +143,8 @@ typedef struct {
 	int state[100];
 	int count;
 	int next;
+	/* set once the agent drops a multi-OID request */
+	int disabled;
 } reindex_batch_t;
 
 static char *poll_reindex_assert(host_t *host, MYSQL_RES *result, int position, char *oid_text, reindex_batch_t *batch) {
@@ -156,8 +158,10 @@ static char *poll_reindex_assert(host_t *host, MYSQL_RES *result, int position, 
 
 	/* Fetch only the next contiguous batch when its first row is needed.
 	 * Consuming a transport failure then suppresses all later requests, and
-	 * scratch storage stays bounded even for large reindex tables. */
-	if (batch->next == batch->count && !host->ignore_host && limit > 1) {
+	 * scratch storage stays bounded even for large reindex tables.  After an
+	 * agent drops a multi-OID request, the remaining rows use single gets,
+	 * so such an agent costs at most one timeout more than before. */
+	if (batch->next == batch->count && !host->ignore_host && !batch->disabled && limit > 1) {
 		if (batch->oids == NULL) batch->oids = calloc((size_t) limit, sizeof(*batch->oids));
 		batch->next = batch->count = 0;
 		if (batch->oids != NULL) {
@@ -173,7 +177,7 @@ static char *poll_reindex_assert(host_t *host, MYSQL_RES *result, int position, 
 			/* The caller has already fetched the current row. */
 			mysql_data_seek(result, position + 1);
 			if (batch->count > 1) {
-				snmp_get_assert_values(host, batch->oids, batch->state, batch->count);
+				batch->disabled = snmp_get_assert_values(host, batch->oids, batch->state, batch->count);
 			} else {
 				batch->count = 0;
 			}

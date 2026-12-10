@@ -495,7 +495,8 @@ int nft_pchild(int fd) {
  *
  *    EBADF	The fd is not an active popen() file descriptor.
  *
- *  This call is cancellable.
+ *  This call is not a cancellation point: cancellation is disabled for its
+ *  whole body, so the pipe and the child are never left without an owner.
  *
  *------------------------------------------------------------------------------
  */
@@ -512,10 +513,15 @@ nft_pclose(int fd)
 	pthread_mutex_lock(&ListMutex);
 	for (cur = PidList; cur; cur = cur->next)
 		if (cur->fd == fd) break;
-	/* Claim the entry before the descriptor is closed: once closed, its
-	 * number can be reused by another thread's nft_popen(), whose
-	 * nft_pclose() must not find this entry under the same number. */
-	if (cur != NULL) cur->fd = -1;
+	/* Clear and close the descriptor under the lock that found the entry.
+	 * Other threads read p->fd under ListMutex, and once the number is
+	 * closed another nft_popen() can reuse it, so this entry must no
+	 * longer match it. close() takes no other lock, so the lock order
+	 * of ListMutex before LOCK_FORK is unchanged. */
+	if (cur != NULL) {
+		cur->fd = -1;
+		(void)close(fd);
+	}
 	pthread_mutex_unlock(&ListMutex);
 	if (cur == NULL) {
 		pthread_setcancelstate(cancel_state, NULL);
@@ -523,7 +529,6 @@ nft_pclose(int fd)
 		return -1;
 	}
 
-	(void)close(fd);
 	waited = waitpid(cur->pid, &pstat, WNOHANG);
 	if (waited == cur->pid || (waited < 0 && errno == ECHILD)) {
 		cur->pid = 0;

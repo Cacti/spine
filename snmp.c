@@ -1063,7 +1063,7 @@ int snmp_count(host_t *current_host, char *snmp_oid) {
 	return error_occurred ? -1 : count;
 }
 
-/*! \fn void snmp_get_assert_values(host_t *current_host, snmp_oids_t *snmp_oids, int *state, int num_oids)
+/*! \fn int snmp_get_assert_values(host_t *current_host, snmp_oids_t *snmp_oids, int *state, int num_oids)
  *  \brief fetches reindex assertion values in a single request
  *
  *	Each OID ends in the state snmp_get_assert() of it alone would have
@@ -1074,8 +1074,11 @@ int snmp_count(host_t *current_host, char *snmp_oid) {
  *  leaves every OID SNMP_ASSERT_PENDING for the caller to get one at a
  *  time as before.
  *
+ *  Returns TRUE when a request with more than one OID timed out, so the
+ *  caller can stop batching for the device, and FALSE otherwise.
+ *
  */
-void snmp_get_assert_values(host_t *current_host, snmp_oids_t *snmp_oids, int *state, int num_oids) {
+int snmp_get_assert_values(host_t *current_host, snmp_oids_t *snmp_oids, int *state, int num_oids) {
 	struct snmp_pdu *pdu       = NULL;
 	struct snmp_pdu *response  = NULL;
 	struct variable_list *vars = NULL;
@@ -1083,6 +1086,7 @@ void snmp_get_assert_values(host_t *current_host, snmp_oids_t *snmp_oids, int *s
 	size_t name_len;
 	int    *requested;
 	int    count = 0;
+	int    batch_timeout = FALSE;
 	int    status;
 	int    i;
 	char   *result;
@@ -1091,16 +1095,16 @@ void snmp_get_assert_values(host_t *current_host, snmp_oids_t *snmp_oids, int *s
 	for (i = 0; i < num_oids; i++) state[i] = SNMP_ASSERT_PENDING;
 
 	if (num_oids <= 0 || current_host->ignore_host || current_host->snmp_session == NULL) {
-		return;
+		return FALSE;
 	}
 
 	if ((requested = (int *) calloc(num_oids, sizeof(int))) == NULL) {
-		return;
+		return FALSE;
 	}
 
 	if ((pdu = snmp_pdu_create(SNMP_MSG_GET)) == NULL) {
 		free(requested);
-		return;
+		return FALSE;
 	}
 
 	/* an OID that does not parse is left to snmp_get_assert(), which reports it */
@@ -1115,7 +1119,7 @@ void snmp_get_assert_values(host_t *current_host, snmp_oids_t *snmp_oids, int *s
 	if (count == 0) {
 		snmp_free_pdu(pdu);
 		free(requested);
-		return;
+		return FALSE;
 	}
 
 	status = snmp_synchronized_response(current_host, pdu, &response);
@@ -1129,7 +1133,9 @@ void snmp_get_assert_values(host_t *current_host, snmp_oids_t *snmp_oids, int *s
 		/* Some agents drop a request with many OIDs and answer each OID on
 		 * its own, so a batch timeout leaves the OIDs pending for
 		 * snmp_get_assert(), which gives the host up if the first single get
-		 * times out as well: at most one timeout more than before. */
+		 * times out as well.  The caller stops batching for the device, so
+		 * this is at most one timeout more than before. */
+		batch_timeout = TRUE;
 	} else if (status == STAT_SUCCESS && response != NULL && response->errstat == SNMP_ERR_NOERROR) {
 		vars = response->variables;
 
@@ -1160,6 +1166,8 @@ void snmp_get_assert_values(host_t *current_host, snmp_oids_t *snmp_oids, int *s
 	}
 
 	free(requested);
+
+	return batch_timeout;
 }
 
 /*! \fn char *snmp_get_multi(host_t *current_host, target_t *poller_items, snmp_oids_t *snmp_oids, int num_oids)
