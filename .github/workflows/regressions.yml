@@ -126,6 +126,7 @@ jobs:
           /usr/local/bin/test_spine_setuid --setuid-icmp
           sudo sysctl -w net.ipv4.ping_group_range="$ping_range"
           sudo SPINE_TEST_DB_HOST=127.0.0.1 top_builddir="$PWD" sh tests/regression/test_setuid_privilege_drop.sh
+          sudo top_builddir="$PWD" sh tests/regression/test_script_child_setuid.sh
       - name: Measure every production translation unit
         env:
           SPINE_TEST_SNMP_HOST: 127.0.0.1
