@@ -223,7 +223,12 @@ static void host_response_statistics(host_t *host, double ping_time) {
 	host->statistics.cur_time = ping_time;
 	if (ping_time > host->statistics.max_time) host->statistics.max_time = ping_time;
 	if (ping_time < host->statistics.min_time) host->statistics.min_time = ping_time;
-	host->statistics.avg_time = (((host->statistics.total_polls - 1 - host->statistics.failed_polls) * host->statistics.avg_time) + ping_time) / (host->statistics.total_polls - host->statistics.failed_polls);
+	/* an Or Device's Stream-only Ups count as polls without a response time, so its first measured one seeds the average */
+	if (host->availability.stream_availability == STREAM_AVAIL_OR && host->statistics.avg_time == 0) {
+		host->statistics.avg_time = ping_time;
+	} else {
+		host->statistics.avg_time = (((host->statistics.total_polls - 1 - host->statistics.failed_polls) * host->statistics.avg_time) + ping_time) / (host->statistics.total_polls - host->statistics.failed_polls);
+	}
 }
 
 static void log_host_availability(const host_t *host, const ping_t *ping, int method) {
@@ -249,13 +254,34 @@ void update_host_status(int status, host_t *host, const ping_t *ping, int availa
 	char current_date[40];
 	snprintf(current_date, sizeof(current_date), "%lu", time(NULL));
 	bool issue_log_message;
+	bool stream_down = false;
+	bool stream_up = false;
+	/* Stream Availability combines the Device's own check with its Stream data:
+	 * And is down while that data is silent, Or is up while it arrives.  The
+	 * Stream plugin refreshes the state every polling cycle, so one it has not
+	 * refreshed for two, as when the plugin is disabled, is not known. */
+	int interval = set.poller.poller_interval > 0 ? set.poller.poller_interval : 300;
+	bool stream_fresh = host->availability.stream_state_time > 0 && time(NULL) - host->availability.stream_state_time <= 2 * (time_t) interval;
+	if (availability_method != AVAIL_STREAM && stream_fresh) {
+		if (host->availability.stream_availability == STREAM_AVAIL_AND && status == HOST_UP && host->availability.stream_state == STREAM_STATE_SILENT) {
+			status = HOST_DOWN;
+			stream_down = true;
+		} else if (host->availability.stream_availability == STREAM_AVAIL_OR && status == HOST_DOWN && host->availability.stream_state == STREAM_STATE_RECEIVING) {
+			status = HOST_UP;
+			stream_up = true;
+		}
+	}
 	host->statistics.total_polls++;
 	if (status == HOST_DOWN) {
 		host->statistics.failed_polls++;
 		host_failure_message(host, ping, availability_method);
+		if (stream_down) {
+			STRNCOPY(host->state.status_last_error, "No Stream data has arrived within the Stream timeout");
+		}
 		issue_log_message = host_failure_transition(host, current_date);
 	} else {
-		host_response_statistics(host, host_response_time(host, ping, availability_method));
+		/* An Up the Stream data made has no response time of its own. */
+		if (!stream_up) host_response_statistics(host, host_response_time(host, ping, availability_method));
 		issue_log_message = host_recovery_transition(host, current_date);
 	}
 	host->statistics.availability = 100.0 * (host->statistics.total_polls - host->statistics.failed_polls) / host->statistics.total_polls;

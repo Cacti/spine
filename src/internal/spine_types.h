@@ -49,6 +49,9 @@ typedef struct {
 	int port;
 	int timeout;
 	int retries;
+	int stream_availability;
+	int stream_state;
+	time_t stream_state_time;
 } device_availability_t;
 
 typedef struct target_struct {
