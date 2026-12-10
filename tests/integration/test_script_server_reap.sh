@@ -8,7 +8,10 @@
 # script-server shutdown left a <defunct> zombie.  Fix: reap with waitpid()
 # and reset php_pid.  This test drives a real poll against a script-server
 # data source (poller_item.action = POLLER_ACTION_PHP_SCRIPT_SERVER = 2) and
-# asserts no zombie php child survives the run.
+# asserts no zombie php child survives the run. With one script server, two
+# more data sources answer out of step: one with a stray line after its value
+# was read, one with two lines. Spine must restart the server each time, so
+# neither extra line is read as the next data source's value.
 #
 # Requires docker compose. The checked-in fixture supplies PHP and the minimal
 # script-server protocol needed to exercise the real Spine process lifecycle.
@@ -71,7 +74,8 @@ pass "infrastructure ready"
 "${COMPOSE[@]}" exec -T db mariadb --protocol=TCP -h127.0.0.1 -uspine -pspine cacti -e "
 INSERT INTO settings (name, value) VALUES
   ('path_webroot', '/opt/cacti'),
-  ('path_php_binary', '/usr/bin/php')
+  ('path_php_binary', '/usr/bin/php'),
+  ('php_servers', '1')
 ON DUPLICATE KEY UPDATE value = VALUES(value);
 " 2>/dev/null
 pass "PHP script-server settings seeded"
@@ -86,10 +90,19 @@ INSERT IGNORE INTO poller_item (
   local_data_id, host_id, action, hostname,
   rrd_name, rrd_path, rrd_num, rrd_step, arg1, deleted, poller_id
 ) VALUES (
+  897, 1, 2, 'localhost',
+  'sslate', '/dev/null', 1, 300, 'ss_test.php ss_late 1', '', 1
+), (
+  898, 1, 1, 'localhost',
+  'pause', '/dev/null', 1, 300, '/bin/sleep 1', '', 1
+), (
+  899, 1, 2, 'localhost',
+  'ssmulti', '/dev/null', 1, 300, 'ss_test.php ss_multi 1', '', 1
+), (
   900, 1, 2, 'localhost',
   'ss', '/dev/null', 1, 300, 'ss_test.php ss_value 1', '', 1
 );" 2>/dev/null
-pass "script-server poller_item seeded"
+pass "script-server poller_items seeded"
 
 # ---------------------------------------------------------------------------
 # Poll: spine starts the script server, then php_close() must reap it.
@@ -133,6 +146,36 @@ if [[ $value == 42 ]]; then
 	pass "script-server command returned and stored 42"
 else
 	fail "script-server command did not store 42 (got '$value')"
+fi
+
+# Items are polled in local_data_id order on the one server. 897's stray line
+# arrives during 898's pause and would be read as 899's answer, and 899's
+# second line as 900's, if spine kept a server whose replies fell out of step.
+stored_output() {
+	"${COMPOSE[@]}" exec -T db mariadb --protocol=TCP -h127.0.0.1 -uspine -pspine cacti -N -B \
+		-e "SELECT output FROM poller_output WHERE local_data_id = $1 LIMIT 1;" 2>/dev/null
+}
+late=$(stored_output 897)
+multi=$(stored_output 899)
+if [[ $late == 17 ]]; then
+	pass "the answer read before a stray line was stored"
+else
+	fail "the answer read before a stray line was stored as '$late', expected 17"
+fi
+if [[ $multi == U ]]; then
+	pass "a multi-line script-server answer was stored as U"
+else
+	fail "a multi-line script-server answer was stored as '$multi', expected U"
+fi
+if echo "$poll_out" | grep -q "sent output nobody asked for"; then
+	pass "spine restarted the server that sent a stray line before the next request"
+else
+	fail "spine did not report the stray script-server line"
+fi
+if echo "$poll_out" | grep -q "sent more than one response line"; then
+	pass "spine restarted the server that answered with more than one line"
+else
+	fail "spine did not report the multi-line script-server answer"
 fi
 
 # ---------------------------------------------------------------------------
