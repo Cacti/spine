@@ -601,12 +601,13 @@ static void normalize_poll_result(char *text,size_t capacity){(void)text;(void)c
 typedef void (*flush_t)(host_t*,target_t*,snmp_oids_t*,int,int);
 int main(void){flush_t flush[]={flush0,flush1,flush2};size_t n;
  for(n=0;n<3;n++){host_t host={0};target_t items[3]={0};snmp_oids_t oids[3]={0};int i;
-  const char *values[]={"42","a:1 b:2","2024-01-05"};
-  for(i=0;i<3;i++){oids[i].array_position=i;strcpy(oids[i].result,values[i]);}
-  flush[n](&host,items,oids,3,TRUE);
+  const char *values[]={"42","a:1 b:2"};
+  for(i=0;i<2;i++){oids[i].array_position=i;strcpy(oids[i].result,values[i]);}
+  flush[n](&host,items,oids,2,TRUE);
   assert(strcmp(items[0].result,"U")==0);assert(strcmp(items[1].result,"a:1 b:2")==0);
-  /* a date is not hex: it is stored as U, never as 0 */
-  assert(strcmp(items[2].result,"U")==0);
+  /* a date is not hex: it is stored as U, never as 0. Without the spike
+   * kill, so the U can only come from the hex check. */
+  strcpy(oids[0].result,"2024-01-05");flush[n](&host,items,oids,1,FALSE);assert(strcmp(items[0].result,"U")==0);
   strcpy(oids[0].result,"42");flush[n](&host,items,oids,1,FALSE);assert(strcmp(items[0].result,"42")==0);}
  return 0;}
 ''')
