@@ -659,7 +659,7 @@ void db_create_connection_pool(int type) {
 
 			db_connect(type, &db_pool_remote[id].mysql);
 
-			db_session_mode(&db_pool_remote[id].mysql, LOCAL, FALSE);
+			db_session_mode(&db_pool_remote[id].mysql, type, FALSE);
 
 			db_pool_remote[id].free = TRUE;
 			db_pool_remote[id].id   = id;
