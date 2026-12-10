@@ -404,6 +404,40 @@ static void assert_reconnect_restores_session_mode(MYSQL *mysql) {
 	db_disconnect(&victim);
 }
 
+/* A failed statement is logged by its verb, table and SQLSTATE. Its text and
+ * the server's message can carry stored values, so neither is logged. */
+static void assert_sql_failures_log_labels(MYSQL *mysql) {
+	FILE *capture = tmpfile();
+	int saved_stdout;
+	int destination = set.logging.log_destination;
+	int level = set.logging.log_level;
+	char contents[LRG_BUFSIZE];
+	size_t bytes;
+
+	assert(capture != NULL);
+	fflush(stdout);
+	saved_stdout = dup(STDOUT_FILENO);
+	assert(saved_stdout >= 0 && dup2(fileno(capture), STDOUT_FILENO) >= 0);
+	set.logging.log_destination = LOGDEST_STDOUT;
+	set.logging.log_level = POLLER_VERBOSITY_LOW;
+	assert(db_query(mysql, LOCAL, "SELECT fixture_sql_secret FROM settings") == NULL);
+	assert(!db_insert(mysql, LOCAL, "INSERT INTO settings (fixture_sql_secret) VALUES ('fixture_sql_value')"));
+	fflush(stdout);
+	assert(dup2(saved_stdout, STDOUT_FILENO) >= 0 && close(saved_stdout) == 0);
+	set.logging.log_destination = destination;
+	set.logging.log_level = level;
+	rewind(capture);
+	bytes = fread(contents, 1, sizeof(contents) - 1, capture);
+	contents[bytes] = '\0';
+	assert(fclose(capture) == 0);
+	if (strstr(contents, "Database Error:'1054', State:'42S22', Statement:'SELECT settings'") == NULL ||
+		strstr(contents, "SQL Failed! Error:'1054', State:'42S22', Statement:'INSERT settings'") == NULL)
+		fprintf(stderr, "SQL failure log:\n%s\n", contents);
+	assert(strstr(contents, "Database Error:'1054', State:'42S22', Statement:'SELECT settings'") != NULL);
+	assert(strstr(contents, "SQL Failed! Error:'1054', State:'42S22', Statement:'INSERT settings'") != NULL);
+	assert(strstr(contents, "fixture_sql_secret") == NULL && strstr(contents, "fixture_sql_value") == NULL);
+}
+
 void test_additional_database_contracts(MYSQL *mysql) {
 	assert(db_column_exists(mysql, LOCAL, "host", "id") == TRUE);
 	assert(db_column_exists(mysql, LOCAL, "host", "regression_missing_column") == FALSE);
@@ -451,4 +485,5 @@ void test_additional_database_contracts(MYSQL *mysql) {
 	assert_stale_interrupt_is_retried();
 	assert_database_failures_return();
 	assert_reconnect_restores_session_mode(mysql);
+	assert_sql_failures_log_labels(mysql);
 }
