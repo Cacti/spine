@@ -756,6 +756,18 @@ int main(int argc, char *argv[]) {
 		db_free_result(result);
 	}
 
+	/* Cacti 1.2.32 adds the Stream Availability columns; older databases poll as before */
+	result = db_query(&mysql, LOCAL, "SELECT COUNT(*) FROM information_schema.COLUMNS"
+		" WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'host'"
+		" AND COLUMN_NAME IN ('stream_availability', 'stream_state', 'stream_state_time')");
+	if (result != NULL) {
+		mysql_row = mysql_fetch_row(result);
+		if (mysql_row != NULL && mysql_row[0] != NULL && atoi(mysql_row[0]) == 3) {
+			set.has_stream_availability = TRUE;
+		}
+		db_free_result(result);
+	}
+
 	/* Since MySQL 5.7 the sql_mode defaults are too strict for cacti.  An
 	 * online remote collector writes its poller_time row through the main
 	 * server connection, so that session needs the same relaxation. */
