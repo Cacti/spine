@@ -1154,11 +1154,32 @@ unsigned short int get_checksum(void* buf, int len) {
  */
 void update_host_status(int status, host_t *host, ping_t *ping, int availability_method) {
 	int    issue_log_message = FALSE;
+	int    stream_down = FALSE;
+	int    stream_up = FALSE;
+	int    stream_fresh;
+	time_t now = time(NULL);
 	double ping_time;
  	double hundred_percent = 100.00;
 	char   current_date[40];
 
 	snprintf(current_date, 40, "%lu", time(NULL));
+
+	/* Stream Availability combines the Device's own check with its Stream data:
+	 * And is down while that data is silent, Or is up while it arrives.  The
+	 * Stream plugin refreshes the state every polling cycle, so one it has not
+	 * refreshed for two, as when the plugin is disabled, is not known. */
+	stream_fresh = host->stream_state_time > 0 &&
+		now - host->stream_state_time <= 2 * (set.poller_interval > 0 ? set.poller_interval : 300);
+
+	if (availability_method != AVAIL_STREAM && stream_fresh) {
+		if (host->stream_availability == STREAM_AVAIL_AND && status == HOST_UP && host->stream_state == STREAM_STATE_SILENT) {
+			status      = HOST_DOWN;
+			stream_down = TRUE;
+		} else if (host->stream_availability == STREAM_AVAIL_OR && status == HOST_DOWN && host->stream_state == STREAM_STATE_RECEIVING) {
+			status    = HOST_UP;
+			stream_up = TRUE;
+		}
+	}
 
 	/* host is down */
 	if (status == HOST_DOWN) {
@@ -1186,6 +1207,10 @@ void update_host_status(int status, host_t *host, ping_t *ping, int availability
 			break;
 		default:
 			snprintf(host->status_last_error, BUFSIZE * 2 + 1, "%s", ping->ping_response);
+		}
+
+		if (stream_down) {
+			snprintf(host->status_last_error, BUFSIZE * 2 + 1, "%s", "No Stream data has arrived within the Stream timeout");
 		}
 
 		/* determine if to send an alert and update remainder of statistics */
@@ -1248,20 +1273,26 @@ void update_host_status(int status, host_t *host, ping_t *ping, int availability
 			ping_time = atof(ping->ping_status);
 		}
 
-		/* update times as required */
-		host->cur_time = ping_time;
+		/* update times as required; an Up the Stream data made has no response time of its own */
+		if (!stream_up) {
+			host->cur_time = ping_time;
 
-		/* maximum time */
-		if (ping_time > host->max_time)
-			host->max_time = ping_time;
+			/* maximum time */
+			if (ping_time > host->max_time)
+				host->max_time = ping_time;
 
-		/* minimum time */
-		if (ping_time < host->min_time)
-			host->min_time = ping_time;
+			/* minimum time */
+			if (ping_time < host->min_time)
+				host->min_time = ping_time;
 
-		/* average time */
-		host->avg_time = (((host->total_polls-1-host->failed_polls)
-			* host->avg_time) + ping_time) / (host->total_polls-host->failed_polls);
+			/* average time; an Or Device's Stream-only Ups count as polls without a response time, so its first measured one seeds the average */
+			if (host->stream_availability == STREAM_AVAIL_OR && host->avg_time == 0) {
+				host->avg_time = ping_time;
+			} else {
+				host->avg_time = (((host->total_polls-1-host->failed_polls)
+					* host->avg_time) + ping_time) / (host->total_polls-host->failed_polls);
+			}
+		}
 
 		/* the host was down, now it's recovering */
 		if ((host->status == HOST_DOWN) || (host->status == HOST_RECOVERING)) {
