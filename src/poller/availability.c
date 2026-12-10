@@ -255,7 +255,7 @@ void update_host_status(int status, host_t *host, const ping_t *ping, int availa
 	snprintf(current_date, sizeof(current_date), "%lu", time(NULL));
 	bool issue_log_message;
 	bool stream_down = false;
-	bool stream_up   = false;
+	bool stream_up = false;
 	/* Stream Availability combines the Device's own check with its Stream data:
 	 * And is down while that data is silent, Or is up while it arrives.  The
 	 * Stream plugin refreshes the state every polling cycle, so one it has not
@@ -264,10 +264,10 @@ void update_host_status(int status, host_t *host, const ping_t *ping, int availa
 	bool stream_fresh = host->availability.stream_state_time > 0 && time(NULL) - host->availability.stream_state_time <= 2 * (time_t) interval;
 	if (availability_method != AVAIL_STREAM && stream_fresh) {
 		if (host->availability.stream_availability == STREAM_AVAIL_AND && status == HOST_UP && host->availability.stream_state == STREAM_STATE_SILENT) {
-			status      = HOST_DOWN;
+			status = HOST_DOWN;
 			stream_down = true;
 		} else if (host->availability.stream_availability == STREAM_AVAIL_OR && status == HOST_DOWN && host->availability.stream_state == STREAM_STATE_RECEIVING) {
-			status    = HOST_UP;
+			status = HOST_UP;
 			stream_up = true;
 		}
 	}
