@@ -814,9 +814,9 @@ class Polling(unittest.TestCase):
         # A '-' delimited string such as a date is stored as U, not converted
         # as hex.  A space delimited hex string is converted exactly: an all-FF
         # 64 bit value is its unsigned value, not -1.  A number with leading
-        # whitespace is stored as that number, not converted as hex 0x12.
+        # whitespace is stored trimmed, as 12, not converted as hex 0x12.
         outputs = self.script_items(['2024-01-05', 'FF FF FF FF FF FF FF FF', '0A 0B', ' 12'])
-        self.assertEqual(outputs, ['U', '18446744073709551615', '2571', ' 12'], self.result.stdout[-3000:])
+        self.assertEqual(outputs, ['U', '18446744073709551615', '2571', '12'], self.result.stdout[-3000:])
 
     def test_quoted_data_source_names_are_stored_exactly(self):
         # The data source name is escaped in the poller_output insert, so a
