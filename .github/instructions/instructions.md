@@ -85,7 +85,7 @@ must preserve all three:
   A PHP Script Server command still gets exactly one read attempt within
   `script_timeout`; never read a second response after the first read (or
   timeout) completes. See `read_script_result()` in `src/script/external.c` and
-  `php_read_result()` in `src/script/protocol.c`.
+  `php_read_result()` in `src/script/read.c`.
 - **Never block the polling thread on `waitpid()`.** After a script's
   pipe is closed, reap with a single non-blocking `waitpid(..., WNOHANG)`
   and stop there. Do not spin/`usleep()`/retry waiting for the child to
