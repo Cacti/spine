@@ -15,7 +15,7 @@ jobs:
     timeout-minutes: 15
     services:
       database:
-        image: mirror.gcr.io/library/mariadb:10.11
+        image: mirror.gcr.io/library/mariadb:10.11@sha256:aed943ea1f5904cc600bc1459fb25fe09b1a4cf76b6c1ef9a65af57a8b9f1738
         env:
           MARIADB_ALLOW_EMPTY_ROOT_PASSWORD: '1'
           MARIADB_DATABASE: spine_regressions
@@ -28,6 +28,8 @@ jobs:
           --health-retries=20
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
       - name: Install build dependencies
         run: |
           set -eu
