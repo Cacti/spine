@@ -26,14 +26,14 @@ jobs:
         # remote server, so each runs Cacti's main-server role.
         servers:
           - main: mariadb
-            main-image: mirror.gcr.io/library/mariadb:10.11@sha256:7db29378d4fdab73f8123bbc2b48905c90d1a4b00cf848b028f1e81e623257f2
+            main-image: mirror.gcr.io/library/mariadb:10.11@sha256:aed943ea1f5904cc600bc1459fb25fe09b1a4cf76b6c1ef9a65af57a8b9f1738
             main-health: mariadb-admin ping --silent
             remote-image: mirror.gcr.io/library/mysql:8.4@sha256:24989179f58856db763f418010c1169fecc944e3ec1ea7e921572d83eb070f70
             remote-health: mysqladmin ping --silent
           - main: mysql
             main-image: mirror.gcr.io/library/mysql:8.4@sha256:24989179f58856db763f418010c1169fecc944e3ec1ea7e921572d83eb070f70
             main-health: mysqladmin ping --silent
-            remote-image: mirror.gcr.io/library/mariadb:10.11@sha256:7db29378d4fdab73f8123bbc2b48905c90d1a4b00cf848b028f1e81e623257f2
+            remote-image: mirror.gcr.io/library/mariadb:10.11@sha256:aed943ea1f5904cc600bc1459fb25fe09b1a4cf76b6c1ef9a65af57a8b9f1738
             remote-health: mariadb-admin ping --silent
     env:
       SPINE_CLIENT_PACKAGE: ${{ matrix.client.package }}

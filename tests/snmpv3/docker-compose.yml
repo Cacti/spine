@@ -1,7 +1,7 @@
 services:
 
   db:
-    image: mirror.gcr.io/library/mariadb:11
+    image: mirror.gcr.io/library/mariadb:11@sha256:f9c8e1499321d4fef75cd16828bfa6e64a108710ab50c27a27e27812f22afc24
     environment:
       MARIADB_ROOT_PASSWORD: root
       MARIADB_DATABASE: cacti
@@ -55,7 +55,7 @@ services:
   # Asserts on the database spine wrote to. Without this the fixture only
   # proves spine exited 0, which a broken poll would also do.
   verify:
-    image: mirror.gcr.io/library/mariadb:11
+    image: mirror.gcr.io/library/mariadb:11@sha256:f9c8e1499321d4fef75cd16828bfa6e64a108710ab50c27a27e27812f22afc24
     depends_on:
       db:
         condition: service_healthy
