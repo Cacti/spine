@@ -2296,6 +2296,25 @@ static void test_cli_workers(MYSQL *source, const char *config) {
 	assert(db_insert(source, LOCAL, "INSERT INTO poller_item (local_data_id,host_id,poller_id,action,arg1,rrd_name) VALUES (701,42,1,1,'/usr/bin/printf 123','first'),(702,42,1,1,'/usr/bin/printf 456','second')"));
 	run_cli_poll(config, "1", "2", "poller_interval:5", EXIT_SUCCESS);
 	assert(database_count(source, "SELECT COUNT(*) FROM poller_output WHERE (local_data_id=701 AND output='123') OR (local_data_id=702 AND output='456')") == 2);
+	/* A script is read until it closes its output: a value written in two
+	 * pieces is stored whole, and a count script whose second line comes
+	 * 0.2 s after the first counts 2 lines, not 1, so it matches an
+	 * assertion of 2 and queues the reindex of an assertion of 1. */
+	assert(db_insert(source, LOCAL, "DELETE FROM poller_output"));
+	assert(db_insert(source, LOCAL, "DELETE FROM poller_command"));
+	assert(db_insert(source, LOCAL, "DELETE FROM poller_reindex"));
+	assert(db_insert(source, LOCAL, "INSERT INTO poller_item (local_data_id,host_id,poller_id,action,arg1,rrd_name) VALUES (705,42,1,1,'/bin/sh -c ''printf 1; sleep 0.2; printf 2''','pieces')"));
+	assert(db_insert(source, LOCAL, "INSERT INTO poller_reindex (host_id,data_query_id,action,op,assert_value,arg1) VALUES "
+									"(42,12,11,'=','2','/bin/sh -c ''echo a; sleep 0.2; echo b'''),"
+									"(42,13,11,'=','1','/bin/sh -c ''echo a; sleep 0.2; echo b''')"));
+	run_cli_poll(config, "1", "2", "poller_interval:5", EXIT_SUCCESS);
+	assert(database_count(source, "SELECT COUNT(*) FROM poller_output WHERE local_data_id=705 AND output='12'") == 1);
+	assert(database_count(source, "SELECT COUNT(*) FROM poller_command WHERE command='42:12'") == 0);
+	assert(database_count(source, "SELECT COUNT(*) FROM poller_command WHERE command='42:13'") == 1);
+	assert(database_count(source, "SELECT COUNT(*) FROM poller_reindex WHERE host_id=42 AND data_query_id IN (12,13) AND assert_value='2'") == 2);
+	assert(db_insert(source, LOCAL, "DELETE FROM poller_item WHERE local_data_id=705"));
+	assert(db_insert(source, LOCAL, "DELETE FROM poller_reindex"));
+	assert(db_insert(source, LOCAL, "DELETE FROM poller_command"));
 	assert(db_insert(source, LOCAL, "DELETE FROM poller_output"));
 	assert(db_insert(source, LOCAL, "INSERT INTO host(id,hostname,poller_id,disabled,device_threads,availability_method,status_fail_date,status_rec_date) VALUES(43,'127.0.0.1',1,'',1,0,'2026-10-05 00:00:00','2026-10-05 00:00:00')"));
 	assert(db_insert(source, LOCAL, "INSERT INTO poller_item(local_data_id,host_id,poller_id,action,arg1,rrd_name) VALUES(704,43,1,1,'/usr/bin/printf 789','excluded')"));

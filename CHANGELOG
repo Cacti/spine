@@ -47,6 +47,7 @@ The Cacti Group | spine
 -issue#597: Restore SNMPv3 noAuthNoPriv and authNoPriv sessions, validate privacy/authentication combinations, refuse passwords paired with blank protocol fields, and wipe local passphrase copies
 -issue#605: Guard php_readpipe() against an FD_SET() write past FD_SETSIZE
 -issue#607: Re-arm the signal handler for SIGPIPE so a second one does not kill the poller
+-issue#697: Read a script's output until the script closes it instead of only its first piece, so a value written in pieces is kept whole and a count script that writes its lines separately no longer gets a line count that changes between polls
 -issue: Correct signed and unsigned printf format specifiers in poller.c, free session.localname on the unknown-version return in snmp.c, and quote shell variables in the build scripts
 -issue: Escape the SNMP result and RRD name before the poller_output INSERT, bound the buffer_output_errors write to the space left in error_string, and validate the --hostlist argument before it reaches SQL
 -issue: Restore the twelve headers and spine.conf.dist missing from the dist tarball so a release tarball can be compiled from
