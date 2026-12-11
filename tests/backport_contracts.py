@@ -334,7 +334,7 @@ int main(void){char label[64];assert(strcmp(script_log_name("/path/script --pass
 # pieces are read whole.  A NUL in a later piece, output that fills the
 # result buffer, and output still open at the script timeout are still U.
 # Only the permit, logging and child registry are substituted; the child,
-# its pipe, the waits and the clock are real.
+# its pipe, the waits, the timeout kill and the clock are real.
 run('maintenance-script-pieces-contract', '#include "common.h"\n#include "spine.h"\nconfig_t set;sem_t available_scripts;\n' + '''
 static pid_t script_pid;
 int spine_log(const char *format,...){(void)format;return TRUE;}
@@ -348,7 +348,7 @@ int nft_popen(const char *command,const char *mode){int fds[2];(void)mode;assert
  close(fds[1]);return fds[0];}
 int nft_pchild(int fd){(void)fd;assert(script_pid>1);return script_pid;}
 int nft_pclose(int fd){int status;close(fd);assert(waitpid(script_pid,&status,0)==script_pid);script_pid=0;return status;}
-''' + function(util, 'double get_time_as_double(') + '\n' + function(poller, 'char *exec_poll(') + '''
+''' + function(util, 'double get_time_as_double(') + '\n' + function((root / 'nft_popen.c').read_text(), 'void nft_kill_group(') + '\n' + function(poller, 'char *exec_poll(') + '''
 static void expect(const char *command,const char *output){host_t host;char *result;memset(&host,0,sizeof(host));
  result=exec_poll(&host,(char *)command,1,"DQ");
  if(strcmp(result,output)!=0){fprintf(stderr,"%s: '%s'\\n",command,result);abort();}free(result);}
