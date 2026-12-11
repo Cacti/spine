@@ -17,9 +17,10 @@ failures=0
 
 while IFS= read -r commit; do
 	author=$(git show -s --format='%an <%ae>' "$commit")
-	if ! git show -s --format='%B' "$commit" \
-		| git interpret-trailers --parse \
-		| grep -Fqi "Signed-off-by: $author"; then
+	# Capture the trailers first: under pipefail, grep -q exiting early can
+	# SIGPIPE the writer and turn a match into a false failure.
+	trailers=$(git show -s --format='%B' "$commit" | git interpret-trailers --parse)
+	if ! grep -Fqi "Signed-off-by: $author" <<<"$trailers"; then
 		echo "${commit}: missing Signed-off-by: ${author}" >&2
 		failures=$((failures + 1))
 	fi
