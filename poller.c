@@ -2377,6 +2377,7 @@ char *exec_poll(host_t *current_host, char *command, int id, char *type) {
 	int pid;
 
 	int bytes_read;
+	size_t result_length = 0;
 	fd_set fds;
 	double begin_time = 0;
 	double end_time = 0;
@@ -2541,11 +2542,31 @@ char *exec_poll(host_t *current_host, char *command, int id, char *type) {
 					SET_UNDEFINED(result_string);
 					break;
 				default:
-					/* Read once, using full capacity to detect a truncated response. */
-					bytes_read = read(cmd_fd, result_string, RESULTS_BUFFER);
-					if (bytes_read > 0 && bytes_read < RESULTS_BUFFER &&
-						memchr(result_string, '\0', (size_t)bytes_read) == NULL) {
-						result_string[bytes_read] = '\0';
+					/* A script can write its value in pieces, such as one echo
+					 * per line of a count script, so read until it closes its
+					 * output within the script timeout. Stopping at the full
+					 * capacity still detects a truncated response without
+					 * waiting for EOF. */
+					bytes_read = read(cmd_fd, result_string + result_length, RESULTS_BUFFER - result_length);
+					if (bytes_read > 0) {
+						result_length += (size_t)bytes_read;
+					}
+					if ((bytes_read > 0 && result_length < RESULTS_BUFFER) || (bytes_read < 0 && errno == EINTR)) {
+						/* wait out the rest of the timeout; once it is spent,
+						 * only output that is already there is read */
+						double remaining = script_timeout - (get_time_as_double() - begin_time);
+						if (remaining > 0) {
+							timeout.tv_sec = (time_t)remaining;
+							timeout.tv_usec = (suseconds_t)((remaining - (double)timeout.tv_sec) * 1000000);
+						} else {
+							timeout.tv_sec = 0;
+							timeout.tv_usec = 0;
+						}
+						goto retry;
+					}
+					if (bytes_read == 0 && result_length > 0 &&
+						memchr(result_string, '\0', result_length) == NULL) {
+						result_string[result_length] = '\0';
 					} else {
 						if (STRIMATCH(type,"DS")) {
 							SPINE_LOG(("Device[%i] DS[%i] ERROR: Empty result [%s]: '%s'", current_host->id, id, current_host->hostname, executable));

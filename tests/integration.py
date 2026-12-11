@@ -214,6 +214,26 @@ class Polling(unittest.TestCase):
         self.run_spine()
         self.check_complete(devices=2)
 
+    def test_script_output_written_in_pieces(self):
+        # A script is read until it closes its output.  A value written in two
+        # pieces 0.2 s apart is stored whole, and a count script whose second
+        # line comes 0.2 s after the first counts 2 lines, not 1: it matches
+        # an assertion of 2 and queues the reindex of an assertion of 1.
+        self.sql('TRUNCATE poller_reindex; TRUNCATE poller_command;')
+        self.addCleanup(self.sql, 'TRUNCATE poller_reindex; TRUNCATE poller_command;')
+        self.seed(0, 1)
+        self.sql("INSERT INTO poller_item(local_data_id,host_id,poller_id,action,hostname,snmp_version,"
+                 "rrd_name,rrd_step,rrd_next_step,arg1) VALUES"
+                 "(10001,1,1,1,'',0,'value',3600,0,'/bin/sh -c ''printf 1; sleep 0.2; printf 2''');"
+                 "INSERT INTO poller_reindex(host_id,data_query_id,action,op,assert_value,arg1) VALUES"
+                 "(1,1,11,'=','2','/bin/sh -c ''echo a; sleep 0.2; echo b'''),"
+                 "(1,2,11,'=','1','/bin/sh -c ''echo a; sleep 0.2; echo b''');")
+        self.run_spine()
+        self.assertEqual(self.result.returncode, 0, self.result.stdout[-3000:])
+        self.assertEqual(self.sql('SELECT output FROM poller_output;'), '12', self.result.stdout[-3000:])
+        self.assertEqual(self.sql('SELECT GROUP_CONCAT(command) FROM poller_command;'), '1:2', self.result.stdout[-3000:])
+        self.assertEqual(self.sql('SELECT GROUP_CONCAT(assert_value ORDER BY data_query_id) FROM poller_reindex;'), '2,2')
+
     def test_multiple_rows_per_source(self):
         self.seed(37, 10, multi=True)
         self.run_spine()

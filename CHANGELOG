@@ -18,6 +18,7 @@ The Cacti Group | spine
 -issue#622: RECACHE Event and ASSERT FAILED
 -issue#632: Reap nft_pclose() with a single bounded non-blocking check, killing and parking anything still running for a later sweep instead of the previous unbounded blocking waitpid()
 -issue#632: Remove the USING_TPOPEN/--enable-popen native popen() fallback in exec_poll(), which could not track or kill a timed-out child
+-issue#697: Read a script's output until the script closes it instead of only its first piece, so a value written in pieces is kept whole and a count script that writes its lines separately no longer gets a line count that changes between polls
 -issue: Validate ICMP packet bounds and correlate echo replies before reporting a host up
 -issue: Stop snmp_count() after an internal Net-SNMP error instead of repeating GETNEXT indefinitely
 -issue: Disable persisted CI credentials, hash-lock flawfinder and propagate scanner failures
