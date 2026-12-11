@@ -35,7 +35,7 @@ typedef struct icmp_waiter {
 #endif
 	int answered;
 	int sleeping;
-	int monotonic;	/* wake condition variable runs on CLOCK_MONOTONIC */
+	int monotonic; /* wake condition variable runs on CLOCK_MONOTONIC */
 } icmp_waiter_t;
 
 extern icmp_shared_t icmp_shared;
