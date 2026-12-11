@@ -71,6 +71,23 @@ pid_t __wrap_waitpid(pid_t pid, int *status, int options) {
 }
 #endif
 
+#ifdef SPINE_TEST_WRAP_WAIT_READABLE
+/* Arms __wrap_spine_wait_readable() to fail with this errno; 0 keeps every
+ * other test in this binary on the real spine_wait_readable(). A failing
+ * select() has no reliable trigger on an open pipe. */
+static int forced_wait_readable_errno = 0;
+
+extern int __real_spine_wait_readable(int fd, double deadline);
+
+int __wrap_spine_wait_readable(int fd, double deadline) {
+	if (forced_wait_readable_errno != 0) {
+		errno = forced_wait_readable_errno;
+		return -1;
+	}
+	return __real_spine_wait_readable(fd, deadline);
+}
+#endif
+
 /* --- strncopy(): issue#447, the off-by-one when src fills the destination -- */
 
 static void test_strncopy_truncates_within_the_buffer(void **state) {
@@ -1565,6 +1582,79 @@ static void test_nft_pclose_does_not_block_on_a_lingering_child(void **state) {
 	assert_int_equal(nft_abandoned_pending(), 0);
 }
 
+/* --- exec_poll(): a script is read until it closes its output ----------- */
+
+/* A count script whose second line comes 0.2 s after the first and a value
+ * written in two pieces are read whole. One read took only the first piece.
+ * A NUL in a later piece is still U, and so is output still open when the
+ * script times out, even after a first piece arrived. */
+static void test_exec_poll_reads_until_the_script_closes_its_output(void **state) {
+	char lines[] = "/bin/sh -c 'echo a; sleep 0.2; echo b'";
+	char pieces[] = "/bin/sh -c 'printf 1; sleep 0.2; printf 2'";
+	char late_nul[] = "/bin/sh -c 'printf 4; sleep 0.2; printf \"2\\000\"'";
+	char left_open[] = "/bin/sh -c 'printf 1; sleep 3'";
+	int previous_timeout = set.php.script_timeout;
+	host_t host;
+	char *result;
+
+	(void) state;
+	memset(&host, 0, sizeof(host));
+	set.php.script_timeout = 5;
+	assert_int_equal(spine_permits_init(&available_scripts, 1), 0);
+
+	result = exec_poll(&host, lines, 1, "DQ");
+	assert_string_equal(result, "a\nb\n");
+	free(result);
+
+	result = exec_poll(&host, pieces, 1, "DS");
+	assert_string_equal(result, "12");
+	free(result);
+
+	result = exec_poll(&host, late_nul, 1, "DS");
+	assert_string_equal(result, "U");
+	free(result);
+
+	set.php.script_timeout = 1;
+	result = exec_poll(&host, left_open, 1, "DS");
+	assert_string_equal(result, "U");
+	free(result);
+
+	assert_int_equal(spine_permits_available(&available_scripts), 1);
+	assert_int_equal(spine_permits_destroy(&available_scripts), 0);
+	set.php.script_timeout = previous_timeout;
+}
+
+#ifdef SPINE_TEST_WRAP_WAIT_READABLE
+/* A failed wait for script output is U whichever errno the wait reports,
+ * and the script's permit is still returned. */
+static void test_exec_poll_reports_a_failed_wait_for_script_output(void **state) {
+	static const int errors[] = {EBADF, EINVAL, EIO};
+	int previous_timeout = set.php.script_timeout;
+	host_t host;
+	char command[64];
+	char *result;
+	size_t index;
+
+	(void) state;
+	memset(&host, 0, sizeof(host));
+	set.php.script_timeout = 5;
+	assert_int_equal(spine_permits_init(&available_scripts, 1), 0);
+
+	for (index = 0; index < sizeof(errors) / sizeof(errors[0]); index++) {
+		snprintf(command, sizeof(command), "%s", "/bin/sh -c 'printf 1'");
+		forced_wait_readable_errno = errors[index];
+		result = exec_poll(&host, command, 1, "DS");
+		forced_wait_readable_errno = 0;
+		assert_string_equal(result, "U");
+		free(result);
+	}
+
+	assert_int_equal(spine_permits_available(&available_scripts), 1);
+	assert_int_equal(spine_permits_destroy(&available_scripts), 0);
+	set.php.script_timeout = previous_timeout;
+}
+#endif
+
 int main(void) {
 
 	const struct CMUnitTest tests[] = {
@@ -1635,6 +1725,10 @@ int main(void) {
 		cmocka_unit_test(test_reap_reports_an_already_reaped_child),
 		cmocka_unit_test(test_nft_pclose_does_not_block_on_a_lingering_child),
 		cmocka_unit_test(test_abandoned_children_are_swept_and_capacity_is_bounded),
+		cmocka_unit_test(test_exec_poll_reads_until_the_script_closes_its_output),
+#ifdef SPINE_TEST_WRAP_WAIT_READABLE
+		cmocka_unit_test(test_exec_poll_reports_a_failed_wait_for_script_output),
+#endif
 #ifdef SPINE_TEST_WRAP_WAITPID
 		cmocka_unit_test(test_nft_pclose_kills_child_when_waitpid_errors),
 #endif

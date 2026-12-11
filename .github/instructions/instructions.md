@@ -78,11 +78,14 @@ measurable poller slowdown (PR #614, and a long-standing bug in 1.2.x's
 `nft_pclose()`). Any change touching script or PHP Script Server execution
 must preserve all three:
 
-- **One shot, no EOF wait.** A script or PHP Script Server command gets
-  exactly one read attempt within `script_timeout`. Never loop reading
-  until EOF or read a second response after the first read (or timeout)
-  completes. See `exec_poll()` in `src/poller/poller.c` and `php_read_result()` in
-  `src/script/protocol.c`.
+- **Read to close, no exit wait.** A script's output is read until the
+  script closes it, bounded by `script_timeout` and the result buffer
+  (`RESULTS_BUFFER`): output still open at the timeout, or that fills the
+  buffer, is U. Never wait for the child to exit after its output closes.
+  A PHP Script Server command still gets exactly one read attempt within
+  `script_timeout`; never read a second response after the first read (or
+  timeout) completes. See `read_script_result()` in `src/script/external.c` and
+  `php_read_result()` in `src/script/read.c`.
 - **Never block the polling thread on `waitpid()`.** After a script's
   pipe is closed, reap with a single non-blocking `waitpid(..., WNOHANG)`
   and stop there. Do not spin/`usleep()`/retry waiting for the child to
