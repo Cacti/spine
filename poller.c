@@ -1700,38 +1700,48 @@ typedef struct {
 /* Return whether the legacy popen backend may close without blocking on a
  * timed-out command; nft_popen owns and reaps its registered child instead. */
 static bool read_script_result(const script_result_context_t *context, int fd, double deadline, char *result) {
-	int ready = spine_wait_readable(fd, deadline);
-	if (ready < 0) {
-		switch (errno) {
-			case EBADF:
-				SPINE_LOG(("Device[%i] ERROR: One or more of the file descriptor sets specified a file descriptor that is not a valid open file descriptor.", context->host->id));
-				break;
-			case EINVAL:
-				SPINE_LOG(("Device[%i] ERROR: Possible invalid timeout specified in select() statement.", context->host->id));
-				break;
-			default:
-				SPINE_LOG(("Device[%i] ERROR: The script/command select() failed", context->host->id));
-				break;
+	/* A script can write its value in pieces, such as one echo per line of a
+	 * count script, so read until it closes its output. Stopping at the full
+	 * capacity still detects truncation without waiting for EOF. */
+	size_t used = 0;
+	ssize_t bytes = 0;
+	for (;;) {
+		int ready = spine_wait_readable(fd, deadline);
+		if (ready < 0) {
+			switch (errno) {
+				case EBADF:
+					SPINE_LOG(("Device[%i] ERROR: One or more of the file descriptor sets specified a file descriptor that is not a valid open file descriptor.", context->host->id));
+					break;
+				case EINVAL:
+					SPINE_LOG(("Device[%i] ERROR: Possible invalid timeout specified in select() statement.", context->host->id));
+					break;
+				default:
+					SPINE_LOG(("Device[%i] ERROR: The script/command select() failed", context->host->id));
+					break;
+			}
+			SET_UNDEFINED(result);
+			return FALSE;
 		}
-		SET_UNDEFINED(result);
-		return FALSE;
-	}
-	if (ready == 0) {
-		SPINE_LOG_MEDIUM(("Device[%i] ERROR: The NIFTY POPEN timed out", context->host->id));
-		int pid = nft_pchild(fd);
-		if (pid > 1) {
-			/* nft_popen() made the script a group leader; take its descendants too. */
-			kill(-pid, SIGKILL);
-		} else {
-			SPINE_LOG(("Device[%i] ERROR: Unable to find the timed-out POPEN child", context->host->id));
+		if (ready == 0) {
+			SPINE_LOG_MEDIUM(("Device[%i] ERROR: The NIFTY POPEN timed out", context->host->id));
+			int pid = nft_pchild(fd);
+			if (pid > 1) {
+				/* nft_popen() made the script a group leader; take its descendants too. */
+				kill(-pid, SIGKILL);
+			} else {
+				SPINE_LOG(("Device[%i] ERROR: Unable to find the timed-out POPEN child", context->host->id));
+			}
+			SET_UNDEFINED(result);
+			return FALSE;
 		}
-		SET_UNDEFINED(result);
-		return FALSE;
+		bytes = read(fd, result + used, RESULTS_BUFFER - used);
+		if (bytes < 0 && errno == EINTR) continue;
+		if (bytes <= 0) break;
+		used += (size_t)bytes;
+		if (used == RESULTS_BUFFER) break;
 	}
-	/* Use the full capacity to detect truncation without waiting for EOF. */
-	ssize_t bytes = read(fd, result, RESULTS_BUFFER);
-	if (bytes > 0 && bytes < RESULTS_BUFFER && memchr(result, '\0', (size_t)bytes) == NULL) {
-		result[bytes] = '\0';
+	if (bytes == 0 && used > 0 && used < RESULTS_BUFFER && memchr(result, '\0', used) == NULL) {
+		result[used] = '\0';
 	} else {
 		char script[SMALL_BUFSIZE];
 

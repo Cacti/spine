@@ -162,6 +162,9 @@ tests_unit_test_linked_LDADD   = $(CMOCKA_LIBS) $(LIBS)
 # waitpid() failing with anything other than ECHILD/EINTR has no reachable
 # real-syscall trigger (WNOHANG is always a valid options value), so covering
 # nft_pclose()'s defensive "waitpid itself failed" path needs a wrapped call.
+# A failing select() on an open script pipe has no reliable trigger either, so
+# exec_poll()'s wait-failure path is covered through a wrapped
+# spine_wait_readable().
 #
 # The base assignment must stay unconditional: once a target defines its own
 # _CPPFLAGS anywhere, automake stops falling back to AM_CPPFLAGS for it on
@@ -170,8 +173,8 @@ tests_unit_test_linked_LDADD   = $(CMOCKA_LIBS) $(LIBS)
 # needs to find locks.h there.
 tests_unit_test_linked_CPPFLAGS = $(AM_CPPFLAGS)
 if HAVE_LD_WRAP
-tests_unit_test_linked_LDFLAGS = -Wl,--wrap=waitpid
-tests_unit_test_linked_CPPFLAGS += -DSPINE_TEST_WRAP_WAITPID
+tests_unit_test_linked_LDFLAGS = -Wl,--wrap=waitpid -Wl,--wrap=spine_wait_readable
+tests_unit_test_linked_CPPFLAGS += -DSPINE_TEST_WRAP_WAITPID -DSPINE_TEST_WRAP_WAIT_READABLE
 endif
 
 tests_unit_test_classify_result_SOURCES = tests/unit/test_classify_result.c tests/fuzz/stubs.c \
