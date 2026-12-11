@@ -101,15 +101,18 @@ run_tls_spine() {
     "$tls_spine" --conf "$tls_directory/spine.conf" -p 1 -t 1 --mode=online -O poller_interval:5 -S -V 1 \
         > "$tls_evidence/spine-$name.log" 2>&1 || status=$?
     if [[ "$expected" == pass && "$status" != 0 ]] || [[ "$expected" == fail && "$status" == 0 ]] ||
-        { [[ -n "${6:-}" ]] && ! grep -q "$6" "$tls_evidence/spine-$name.log"; }; then
+        { [[ -n "${6:-}" ]] && ! grep -Eq "$6" "$tls_evidence/spine-$name.log"; }; then
         printf 'spine %s: expected %s, exit status %s\n' "$name" "$expected" "$status" >&2
         cat "$tls_evidence/spine-$name.log" >&2
         return 1
     fi
 }
 run_tls_spine trusted "${ports[0]}" verify-full "$tls_directory/ca.pem" pass
-run_tls_spine untrusted-ca "${ports[0]}" verify-full "$tls_directory/untrusted.pem" fail 'TLS/SSL error'
-run_tls_spine wrong-name "${ports[1]}" verify-full "$tls_directory/ca.pem" fail 'TLS/SSL error'
+# MariaDB Connector/C reports a refused handshake as "TLS/SSL error" and
+# libmysqlclient as "SSL connection error"; either proves TLS refused it.
+tls_refused='TLS/SSL error|SSL connection error'
+run_tls_spine untrusted-ca "${ports[0]}" verify-full "$tls_directory/untrusted.pem" fail "$tls_refused"
+run_tls_spine wrong-name "${ports[1]}" verify-full "$tls_directory/ca.pem" fail "$tls_refused"
 # The plaintext server accepts the same account without a TLS policy, so
 # only the required mode can refuse it.
 run_tls_spine plaintext-allowed "${ports[2]}" legacy "" pass
