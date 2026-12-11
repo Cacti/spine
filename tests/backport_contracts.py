@@ -329,6 +329,43 @@ run('maintenance-script-log-contract', '#include "common.h"\n#include "spine.h"\
 int main(void){char label[64];assert(strcmp(script_log_name("/path/script --password=fixture",label,sizeof(label)),"/path/script")==0);return 0;}
 ''')
 
+# exec_poll() reads a script until it closes its output, so a count script
+# whose second line comes 0.2 s after the first and a value written in two
+# pieces are read whole.  A NUL in a later piece, output that fills the
+# result buffer, and output still open at the script timeout are still U.
+# Only the permit, logging and child registry are substituted; the child,
+# its pipe, the waits, the timeout kill and the clock are real.
+run('maintenance-script-pieces-contract', '#include "common.h"\n#include "spine.h"\nconfig_t set;sem_t available_scripts;\n' + '''
+static pid_t script_pid;
+int spine_log(const char *format,...){(void)format;return TRUE;}
+void die(const char *format,...){(void)format;abort();}
+int is_debug_device(int id){(void)id;return FALSE;}
+void child_cleanup_script(void *arg){(void)arg;}
+static int fixture_trywait(sem_t *s){(void)s;return 0;}
+#define sem_trywait fixture_trywait
+int nft_popen(const char *command,const char *mode){int fds[2];(void)mode;assert(pipe(fds)==0);script_pid=fork();assert(script_pid>=0);
+ if(script_pid==0){dup2(fds[1],STDOUT_FILENO);close(fds[0]);close(fds[1]);execl("/bin/sh","sh","-c",command,(char *)NULL);_exit(127);}
+ close(fds[1]);return fds[0];}
+int nft_pchild(int fd){(void)fd;assert(script_pid>1);return script_pid;}
+int nft_pclose(int fd){int status;close(fd);assert(waitpid(script_pid,&status,0)==script_pid);script_pid=0;return status;}
+''' + function(util, 'double get_time_as_double(') + '\n' + function((root / 'nft_popen.c').read_text(), 'void nft_kill_group(') + '\n' + function(poller, 'char *exec_poll(') + '''
+static void expect(const char *command,const char *output){host_t host;char *result;memset(&host,0,sizeof(host));
+ result=exec_poll(&host,(char *)command,1,"DQ");
+ if(strcmp(result,output)!=0){fprintf(stderr,"%s: '%s'\\n",command,result);abort();}free(result);}
+int main(void){char command[64];host_t host;char *result;double begin;memset(&host,0,sizeof(host));set.script_timeout=5;
+ expect("/bin/sh -c 'echo a; sleep 0.2; echo b'","a\\nb\\n");
+ expect("/bin/sh -c 'printf 1; sleep 0.2; printf 2'","12");
+ expect("/bin/sh -c 'printf 4; sleep 0.2; printf \\"2\\\\000\\"'","U");
+ /* output that just fits is kept; one byte more is U */
+ snprintf(command,sizeof(command),"/bin/sh -c 'yes | head -c %d'",RESULTS_BUFFER-1);
+ result=exec_poll(&host,command,1,"DQ");assert(strlen(result)==RESULTS_BUFFER-1);free(result);
+ snprintf(command,sizeof(command),"/bin/sh -c 'yes | head -c %d'",RESULTS_BUFFER);expect(command,"U");
+ /* a first piece does not save output that is still open at the timeout */
+ set.script_timeout=1;begin=get_time_as_double();
+ expect("/bin/sh -c 'printf 1; exec sleep 3'","U");assert(get_time_as_double()-begin<2.5);
+ return 0;}
+''')
+
 # Compile session construction itself with only the network-open/response calls
 # replaced. All key derivation and protocol selection uses the native library.
 source = r'''#include "common.h"

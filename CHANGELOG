@@ -40,6 +40,7 @@ The Cacti Group | spine
 -issue#676: Free the copied DB_Host setting when it names a socket file instead of leaking it on every database connection
 -issue#676: Treat only a socket file at the DB_Host path as a socket, so a regular file is used as the host name and is not exempted from DB_SSL_Required
 -issue#676: Relax the session sql_mode of an online remote collector's main server connection so its poller_time row is recorded on MySQL 5.7 and later instead of failing with error 1292
+-issue#697: Read a script's output until the script closes it instead of only its first piece, so a value written in pieces is kept whole and a count script that writes its lines separately no longer gets a line count that changes between polls
 -issue: Validate ICMP packet bounds and correlate echo replies before reporting a host up
 -issue: Stop snmp_count() after an internal Net-SNMP error instead of repeating GETNEXT indefinitely
 -issue: Disable persisted CI credentials, hash-lock flawfinder and propagate scanner failures
