@@ -11,7 +11,7 @@ updates:
     labels: [dependencies, github-actions]
     commit-message: {prefix: ci, include: scope}
   - package-ecosystem: docker
-    directories: ["/", "/tests/snmpv3/snmpd"]
+    directories: ["/", "/tests/snmpv3", "/tests/snmpv3/snmpd"]
     target-branch: develop
     schedule: {interval: weekly, day: friday}
     open-pull-requests-limit: 5
@@ -20,3 +20,23 @@ updates:
       docker: {patterns: ["*"]}
     labels: [dependencies, docker]
     commit-message: {prefix: build, include: scope}
+  - package-ecosystem: docker-compose
+    directory: /tests/snmpv3
+    target-branch: develop
+    schedule: {interval: weekly, day: friday}
+    open-pull-requests-limit: 5
+    cooldown: {default-days: 7}
+    groups:
+      docker-compose: {patterns: ["*"]}
+    labels: [dependencies, docker]
+    commit-message: {prefix: build, include: scope}
+  - package-ecosystem: github-actions
+    directory: /
+    target-branch: 1.2.x
+    schedule: {interval: weekly, day: friday}
+    open-pull-requests-limit: 5
+    cooldown: {default-days: 7}
+    groups:
+      github-actions-1-2-x: {patterns: ["*"]}
+    labels: [dependencies, github-actions]
+    commit-message: {prefix: ci, include: scope}
