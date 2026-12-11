@@ -56,3 +56,25 @@ updates:
         update-types: [minor, patch]
     labels: [dependencies, pre-commit]
     commit-message: {prefix: ci, include: scope}
+
+  - package-ecosystem: docker-compose
+    directory: /tests/snmpv3
+    schedule: {interval: weekly, day: friday, time: "05:40", timezone: Etc/UTC}
+    open-pull-requests-limit: 5
+    cooldown: {default-days: 7}
+    groups:
+      docker-compose: {patterns: ["*"]}
+    labels: [dependencies, docker]
+    commit-message: {prefix: build, include: scope}
+
+  # Maintenance branch: target-branch is required for non-default branches.
+  - package-ecosystem: github-actions
+    directory: /
+    target-branch: 1.2.x
+    schedule: {interval: weekly, day: friday, time: "05:50", timezone: Etc/UTC}
+    open-pull-requests-limit: 5
+    cooldown: {default-days: 7}
+    groups:
+      github-actions-1-2-x: {patterns: ["*"]}
+    labels: [dependencies, github-actions]
+    commit-message: {prefix: ci, include: scope}
