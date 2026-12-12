@@ -4,10 +4,13 @@ on:
   pull_request:
     branches: [develop]
     paths:
+      - 'configure.ac'
+      - 'Makefile.am'
+      - 'bootstrap'
       - '**.c'
       - '**.h'
       - 'tests/fuzz/**'
-      - '.github/actions/build-spine/**'
+      - '.github/actions/**'
       - '.github/workflows/fuzz.yml'
   schedule:
     - cron: '0 3 * * 0'
