@@ -448,18 +448,63 @@ noinst_HEADERS += src/app/buffer.h \
 noinst_HEADERS += src/database/cacti_query.h src/database/persistence.h
 
 EXTRA_DIST += tests/tools/test_configure_contracts.sh
+EXTRA_DIST += tests/tools/test_clang_tidy_gate.py
 
 EXTRA_DIST += scripts/cppcheck/spine.cfg
+TESTS += tests/tools/test_nightly_suites.sh
+EXTRA_DIST += tests/tools/test_nightly_suites.sh .github/scripts/verify-nightly-suites.sh
 EXTRA_DIST += tests/tools/verify_changed_coverage.py tests/tools/test_changed_coverage.py
 
 EXTRA_DIST += tests/tools/test_json_encoder.py
 
 EXTRA_DIST += tests/tools/run_database_tls.sh tests/tools/ownership-coverage-sources.txt
-EXTRA_DIST += docs/operations/resource-ownership.md
+EXTRA_DIST += tests/tools/verify_pr_stack.py tests/tools/test_pr_stack.py
+# Git-based review tooling has its own required CI job; release builds and
+# platform regression lanes do not require the review tool's Git 2.38 floor.
+EXTRA_DIST += tests/tools/test_pr_stack.sh docs/operations/pr-stack.md docs/operations/resource-ownership.md
+
+EXTRA_DIST += tests/tools/benchmark_builds.py \
+	tests/tools/build_benchmark_pair.sh \
+	tests/tools/test_benchmark_record.py \
+	tests/tools/verify_benchmark_record.py \
+	docs/benchmarks/README.md \
+	docs/benchmarks/results/2026-10-11-default-logging/README.md \
+	docs/benchmarks/results/2026-10-11-default-logging/build-settings.txt \
+	docs/benchmarks/results/2026-10-11-default-logging/builds.sha256 \
+	docs/benchmarks/results/2026-10-11-default-logging/compiler.txt \
+	docs/benchmarks/results/2026-10-11-default-logging/cpu-quota.txt \
+	docs/benchmarks/results/2026-10-11-default-logging/cycles.csv \
+	docs/benchmarks/results/2026-10-11-default-logging/dependencies.txt \
+	docs/benchmarks/results/2026-10-11-default-logging/metadata.json \
+	docs/benchmarks/results/2026-10-11-default-logging/revisions.txt \
+	docs/benchmarks/results/2026-10-11-default-logging/summary.json
+
+EXTRA_DIST += docs/benchmarks/results/2026-10-11-recovered-runtime/README.md \
+	docs/benchmarks/results/2026-10-11-recovered-runtime/baseline-binary.sha256 \
+	docs/benchmarks/results/2026-10-11-recovered-runtime/baseline-revision.txt \
+	docs/benchmarks/results/2026-10-11-recovered-runtime/build-settings.txt \
+	docs/benchmarks/results/2026-10-11-recovered-runtime/candidate-binary.sha256 \
+	docs/benchmarks/results/2026-10-11-recovered-runtime/candidate-revision.txt \
+	docs/benchmarks/results/2026-10-11-recovered-runtime/compiler.txt \
+	docs/benchmarks/results/2026-10-11-recovered-runtime/cycles.csv \
+	docs/benchmarks/results/2026-10-11-recovered-runtime/dependencies.txt \
+	docs/benchmarks/results/2026-10-11-recovered-runtime/metadata.json \
+	docs/benchmarks/results/2026-10-11-recovered-runtime/summary.json \
+	docs/benchmarks/results/2026-10-11-runtime-ownership/README.md \
+	docs/benchmarks/results/2026-10-11-runtime-ownership/build-settings.txt \
+	docs/benchmarks/results/2026-10-11-runtime-ownership/builds.sha256 \
+	docs/benchmarks/results/2026-10-11-runtime-ownership/compiler.txt \
+	docs/benchmarks/results/2026-10-11-runtime-ownership/cpu-quota.txt \
+	docs/benchmarks/results/2026-10-11-runtime-ownership/cycles.csv \
+	docs/benchmarks/results/2026-10-11-runtime-ownership/dependencies.txt \
+	docs/benchmarks/results/2026-10-11-runtime-ownership/metadata.json \
+	docs/benchmarks/results/2026-10-11-runtime-ownership/revisions.txt \
+	docs/benchmarks/results/2026-10-11-runtime-ownership/summary.json
 
 EXTRA_DIST += docs/adr/0004-formatting-and-json-dependencies.md \
 	docs/operations/database-tls.md \
 	docs/operations/issue-boundaries.md
+EXTRA_DIST += docs/platforms.md
 
 TESTS += tests/tools/test_memory_soak_fit.sh
 EXTRA_DIST += tests/tools/test_memory_soak_fit.sh tests/tools/memory_soak_fit.awk
