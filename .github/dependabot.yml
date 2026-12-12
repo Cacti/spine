@@ -66,6 +66,15 @@ updates:
       docker-compose: {patterns: ["*"]}
     labels: [dependencies, docker]
     commit-message: {prefix: build, include: scope}
+    ignore:
+      # MariaDB minors are rolling non-LTS releases (11.8 is the LTS); stay on
+      # the LTS line and move between lines by hand. Patch and digest updates
+      # still arrive.
+      - dependency-name: mariadb
+        update-types: ["version-update:semver-major", "version-update:semver-minor"]
+      # MySQL 8.4 is the LTS line; majors are innovation releases.
+      - dependency-name: mysql
+        update-types: ["version-update:semver-major"]
 
   # Maintenance branch: target-branch is required for non-default branches.
   - package-ecosystem: github-actions
