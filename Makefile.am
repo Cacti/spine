@@ -294,8 +294,14 @@ libspine_staged_a_SOURCES = \
 	src/log/log.h \
 	src/log/sanitize.c \
 	src/log/sanitize.h \
+	src/ping/address.c \
+	src/ping/icmp4.c \
+	src/ping/icmp6.c \
+	src/ping/icmp_shared.c \
 	src/ping/ping.h \
 	src/ping/ping_internal.h \
+	src/ping/tcp.c \
+	src/ping/udp.c \
 	src/platform/clock.c \
 	src/platform/clock.h \
 	src/platform/descriptor.c \
@@ -319,10 +325,18 @@ libspine_staged_a_SOURCES = \
 	src/process/process_internal.h \
 	src/process/resource.c \
 	src/process/resource.h \
+	src/script/escape.c \
 	src/script/escape.h \
+	src/script/external.c \
+	src/script/protocol.c \
+	src/script/read.c \
+	src/script/server.c \
 	src/script/server.h \
 	src/script/server_internal.h \
+	src/snmp/requests.c \
+	src/snmp/response.c \
 	src/snmp/response.h \
+	src/snmp/session.c \
 	src/snmp/snmp.h
 
 .PHONY: staged-modules
