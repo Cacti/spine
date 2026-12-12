@@ -241,3 +241,75 @@ TESTS_ENVIRONMENT = top_builddir='$(abs_top_builddir)'
 EXTRA_DIST += tests/regression/test_remote_push.sh tests/integration/test_alloc_failure.sh tests/regression/test_child_process_safety.sh tests/regression/test_setuid_privilege_drop.sh
 
 EXTRA_DIST += scripts/cppcheck/spine.cfg
+
+# The C17 modules under src/ arrive over several steps and replace the root
+# sources in one switch step. Until then they are compiled here, with the
+# project's warnings, but not linked into spine and not run. Coverage flags
+# are stripped: these objects execute nothing yet, and gcno files without
+# matching gcda files would report the staged lines as uncovered.
+EXTRA_LIBRARIES = libspine_staged.a
+CLEANFILES = libspine_staged.a
+libspine_staged_a_CPPFLAGS = -I$(top_srcdir) -I$(top_srcdir)/src -I$(top_builddir)
+libspine_staged_a_SOURCES = \
+	src/app/buffer.c \
+	src/app/buffer.h \
+	src/app/cli_internal.h \
+	src/app/runtime.h \
+	src/app/signals.h \
+	src/app/spine.h \
+	src/app/startup_internal.h \
+	src/config/keywords.h \
+	src/config/model.h \
+	src/config/settings_internal.h \
+	src/config/state.h \
+	src/config/text.h \
+	src/config/validate.h \
+	src/database/cacti_query.h \
+	src/database/lease.h \
+	src/database/persistence.h \
+	src/database/sql.h \
+	src/internal/common.h \
+	src/internal/constants.h \
+	src/internal/spine_types.h \
+	src/internal/util.h \
+	src/log/debug.c \
+	src/log/debug.h \
+	src/log/json.c \
+	src/log/log.c \
+	src/log/log.h \
+	src/log/sanitize.c \
+	src/log/sanitize.h \
+	src/ping/ping.h \
+	src/ping/ping_internal.h \
+	src/platform/clock.c \
+	src/platform/clock.h \
+	src/platform/descriptor.c \
+	src/platform/descriptor.h \
+	src/platform/locks.c \
+	src/platform/locks.h \
+	src/platform/privileges.c \
+	src/platform/socket.c \
+	src/platform/socket.h \
+	src/platform/spine_sem.h \
+	src/platform/thread.c \
+	src/platform/thread.h \
+	src/platform/worker_set.c \
+	src/platform/worker_set.h \
+	src/poller/poller.h \
+	src/poller/poller_internal.h \
+	src/poller/result.h \
+	src/process/nft_popen.h \
+	src/process/process_internal.h \
+	src/process/resource.h \
+	src/script/escape.h \
+	src/script/server.h \
+	src/script/server_internal.h \
+	src/snmp/response.h \
+	src/snmp/snmp.h
+
+.PHONY: staged-modules
+all-local: staged-modules
+staged-modules:
+	$(MAKE) $(AM_MAKEFLAGS) \
+		CFLAGS='$(filter-out --coverage -fprofile-arcs -ftest-coverage -fprofile-update=atomic,$(CFLAGS))' \
+		libspine_staged.a
