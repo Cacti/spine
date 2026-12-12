@@ -258,16 +258,31 @@ libspine_staged_a_SOURCES = \
 	src/app/signals.h \
 	src/app/spine.h \
 	src/app/startup_internal.h \
+	src/config/file.c \
+	src/config/keywords.c \
 	src/config/keywords.h \
 	src/config/model.h \
+	src/config/options.c \
+	src/config/settings.c \
 	src/config/settings_internal.h \
 	src/config/state.h \
+	src/config/text.c \
 	src/config/text.h \
+	src/config/validate.c \
 	src/config/validate.h \
+	src/database/cacti_query.c \
 	src/database/cacti_query.h \
+	src/database/connection.c \
+	src/database/lease.c \
 	src/database/lease.h \
+	src/database/persistence.c \
 	src/database/persistence.h \
+	src/database/pool.c \
+	src/database/sql.c \
 	src/database/sql.h \
+	src/database/tls.c \
+	src/database/transfer.c \
+	src/database/upsert.c \
 	src/internal/common.h \
 	src/internal/constants.h \
 	src/internal/spine_types.h \
@@ -298,8 +313,11 @@ libspine_staged_a_SOURCES = \
 	src/poller/poller.h \
 	src/poller/poller_internal.h \
 	src/poller/result.h \
+	src/process/fd.c \
+	src/process/nft_popen.c \
 	src/process/nft_popen.h \
 	src/process/process_internal.h \
+	src/process/resource.c \
 	src/process/resource.h \
 	src/script/escape.h \
 	src/script/server.h \
