@@ -301,8 +301,42 @@ static void icmp_shared_handoff(const icmp_shared_t *shared) {
 	}
 }
 
-void icmp_shared_register(icmp_waiter_t *waiter) {
-	pthread_cond_init(&waiter->wake, NULL);
+/* Waits run on the monotonic clock like every other deadline, so a wall-clock
+ * step cannot cut one short or stretch it. Where a condition variable cannot
+ * select its clock (macOS), it keeps the wall clock and icmp_shared_sleep()
+ * converts the time left; the await loop rechecks the monotonic deadline.
+ * Every platform with the call supports CLOCK_MONOTONIC for it, but if
+ * selecting it fails the condition variable stays on the wall clock and
+ * waiter->monotonic tells icmp_shared_sleep() to convert, as on macOS.
+ * Returns TRUE when registered, FALSE (logged) when the condition variable
+ * could not be created; the waiter is then not registered. */
+int icmp_shared_register(icmp_waiter_t *waiter) {
+	int error;
+#ifdef HAVE_PTHREAD_CONDATTR_SETCLOCK
+	pthread_condattr_t attributes;
+#endif
+
+	waiter->monotonic = FALSE;
+
+#ifdef HAVE_PTHREAD_CONDATTR_SETCLOCK
+	error = pthread_condattr_init(&attributes);
+
+	if (error == 0) {
+		if (pthread_condattr_setclock(&attributes, CLOCK_MONOTONIC) == 0) {
+			waiter->monotonic = TRUE;
+		}
+
+		error = pthread_cond_init(&waiter->wake, &attributes);
+		pthread_condattr_destroy(&attributes);
+	}
+#else
+	error = pthread_cond_init(&waiter->wake, NULL);
+#endif
+
+	if (error != 0) {
+		SPINE_LOG(("ERROR: ICMP wait condition variable setup failed: %s", strerror(error)));
+		return FALSE;
+	}
 
 	thread_mutex_lock(LOCK_ICMP);
 	waiter->answered = FALSE;
@@ -310,6 +344,8 @@ void icmp_shared_register(icmp_waiter_t *waiter) {
 	waiter->next = icmp_waiters;
 	icmp_waiters = waiter;
 	thread_mutex_unlock(LOCK_ICMP);
+
+	return TRUE;
 }
 
 void icmp_shared_unregister(icmp_waiter_t *waiter) {
@@ -364,6 +400,19 @@ static void icmp_shared_dispatch(int family, const unsigned char *reply, ssize_t
 	}
 }
 
+/* Called with LOCK_ICMP held: sleep until woken or the monotonic deadline. */
+static void icmp_shared_sleep(icmp_waiter_t *waiter, double deadline) {
+	struct timespec until;
+	double instant = deadline;
+
+	if (!waiter->monotonic) {
+		instant = get_time_as_double() + (deadline - spine_monotonic_time());
+	}
+	until.tv_sec = (time_t) instant;
+	until.tv_nsec = (long) ((instant - (double) until.tv_sec) * 1000000000.0);
+	pthread_cond_timedwait(&waiter->wake, get_lock(LOCK_ICMP), &until);
+}
+
 /*! \fn static int icmp_shared_await(icmp_waiter_t *waiter, double deadline)
  *  \brief waits until the reply to a registered request arrives, or deadline
  *
@@ -371,6 +420,8 @@ static void icmp_shared_dispatch(int family, const unsigned char *reply, ssize_t
  *  never stuck behind a thread whose own deadline is further away: a reader
  *  returns from select() as soon as anything arrives, drains the queue, and
  *  wakes the threads whose replies it found.
+ *
+ *  deadline is a spine_monotonic_time() instant.
  *
  *  \return TRUE if the reply arrived in time.
  */
@@ -382,7 +433,6 @@ int icmp_shared_await(icmp_waiter_t *waiter, double deadline) {
 	socklen_t fromlen;
 	ssize_t received;
 	struct timeval wait;
-	struct timespec until;
 	fd_set fds;
 	double now;
 	double remaining;
@@ -392,13 +442,10 @@ int icmp_shared_await(icmp_waiter_t *waiter, double deadline) {
 	int slot;
 	int answered;
 
-	until.tv_sec = (time_t) deadline;
-	until.tv_nsec = (long) ((deadline - (double) until.tv_sec) * 1000000000.0);
-
 	thread_mutex_lock(LOCK_ICMP);
 
 	while (!waiter->answered) {
-		now = get_time_as_double();
+		now = spine_monotonic_time();
 
 		if (now >= deadline) {
 			break;
@@ -406,7 +453,7 @@ int icmp_shared_await(icmp_waiter_t *waiter, double deadline) {
 
 		if (shared->reading) {
 			waiter->sleeping = TRUE;
-			pthread_cond_timedwait(&waiter->wake, get_lock(LOCK_ICMP), &until);
+			icmp_shared_sleep(waiter, deadline);
 			waiter->sleeping = FALSE;
 			continue;
 		}

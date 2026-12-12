@@ -175,7 +175,14 @@ int ping_icmp(const host_t *host, ping_t *ping) {
 				waiter.id = (uint16_t) (getpid() & 0xFFFF);
 				waiter.seq = icmp->icmp_seq;
 				waiter.peer = fromname.sin_addr;
-				icmp_shared_register(&waiter);
+
+				if (!icmp_shared_register(&waiter)) {
+					snprintf(ping->ping_response, SMALL_BUFSIZE, "ICMP: Ping unable to set up reply wait");
+					snprintf(ping->ping_status, 50, "down");
+					rc = HOST_DOWN;
+					goto cleanup;
+				}
+
 				waiting = TRUE;
 			}
 
@@ -195,11 +202,11 @@ int ping_icmp(const host_t *host, ping_t *ping) {
 
 				if (waiting) {
 					/* Socket options would change every other thread's socket too. */
-					double attempt_begin = get_time_as_double();
+					double attempt_begin = spine_monotonic_time();
 
 					if (sendto(icmp_socket, packet, packet_len, 0, (struct sockaddr *) &fromname, sizeof(fromname)) >= 0 &&
 						icmp_shared_await(&waiter, attempt_begin + host_timeout / one_thousand)) {
-						total_time = (get_time_as_double() - attempt_begin) * one_thousand;
+						total_time = (spine_monotonic_time() - attempt_begin) * one_thousand;
 
 						if (is_debug_device(host->id)) {
 							SPINE_LOG(("Device[%i] INFO: ICMP Device Alive, Try Count:%i, Time:%.4f ms", host->id, retry_count + 1, (total_time)));
