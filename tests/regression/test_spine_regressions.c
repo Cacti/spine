@@ -2496,7 +2496,8 @@ static void test_cli_sql_error_log(MYSQL *source, const char *config) {
 	assert(strstr(logged, "\"severity\":\"ERROR\",\"message\":\"ERROR: SQL Failed! Error:'1644', State:'45000', Statement:'INSERT poller_output'\"}") != NULL);
 	assert(strstr(logged, "fixture_sql_message_secret") == NULL);
 	assert(strstr(logged, "INSERT INTO") == NULL && strstr(logged, "VALUES") == NULL);
-	for (char *line = strtok(logged, "\n"); line != NULL; line = strtok(NULL, "\n")) {
+	char *line_state = NULL;
+	for (char *line = strtok_r(logged, "\n", &line_state); line != NULL; line = strtok_r(NULL, "\n", &line_state)) {
 		size_t length = strlen(line);
 		if (strncmp(line, "{\"timestamp\":\"", 14) != 0 || length < 2 || strcmp(line + length - 2, "\"}") != 0)
 			fprintf(stderr, "not a JSON log record: %s\n", line);
