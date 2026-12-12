@@ -253,10 +253,15 @@ libspine_staged_a_CPPFLAGS = -I$(top_srcdir) -I$(top_srcdir)/src -I$(top_builddi
 libspine_staged_a_SOURCES = \
 	src/app/buffer.c \
 	src/app/buffer.h \
+	src/app/cli.c \
 	src/app/cli_internal.h \
+	src/app/main.c \
+	src/app/runtime.c \
 	src/app/runtime.h \
+	src/app/signals.c \
 	src/app/signals.h \
 	src/app/spine.h \
+	src/app/startup.c \
 	src/app/startup_internal.h \
 	src/config/file.c \
 	src/config/keywords.c \
@@ -316,9 +321,18 @@ libspine_staged_a_SOURCES = \
 	src/platform/thread.h \
 	src/platform/worker_set.c \
 	src/platform/worker_set.h \
+	src/poller/availability.c \
+	src/poller/host.c \
+	src/poller/items.c \
+	src/poller/poller.c \
 	src/poller/poller.h \
 	src/poller/poller_internal.h \
+	src/poller/regex.c \
+	src/poller/reindex.c \
+	src/poller/result.c \
 	src/poller/result.h \
+	src/poller/system.c \
+	src/poller/workers.c \
 	src/process/fd.c \
 	src/process/nft_popen.c \
 	src/process/nft_popen.h \
