@@ -67,14 +67,14 @@ colorlog==6.12.0 \
     --hash=sha256:2a7924c1dadf18b22a0eb8b06d1c7b01d5341707ec1641eb6fcc4fde0c3e8e5f \
     --hash=sha256:30d392604e9110045a2c2aeefc27d7a017abbab63f3a8aee594eac0801df784e
     # via gcovr
-diff-cover==10.5.1 \
-    --hash=sha256:67ce07494e605b5d7d7b04aeec2cf524950ed0c12f026dd176883cf33c74fba0 \
-    --hash=sha256:f1c9417c62111e40a81c482c692c5cdd131ff93317baa993044cb291912ebba3
-    # via -r .github/requirements-coverage.in
+diff-cover==12.0.0 \
+    --hash=sha256:2781d647f53f05745fda6e429de4de8d4c21acac423daa9914c94b564f5d4b83 \
+    --hash=sha256:c42473c76db8d8e78477e8562988aab1dcfa4da9637dda7e09df746e2383ad55
+    # via -r requirements-coverage.in
 gcovr==8.6 \
     --hash=sha256:b2e7042abca9321cadbab8a06eb34d19f801b831557b28cdc30a029313de8b9e \
     --hash=sha256:dbf9d87c38042752ad6f530aa8210427e22b526611bb7b7bfed0e81977d1f1ef
-    # via -r .github/requirements-coverage.in
+    # via -r requirements-coverage.in
 jinja2==3.1.6 \
     --hash=sha256:0137fb05990d35f1275a587e9aee6d56da821fc83491a0fb838183be43f66d6d \
     --hash=sha256:85ece4451f492d0c13c5dd7c13a64681a86afae63a5f347908daf103ce6d2f67
