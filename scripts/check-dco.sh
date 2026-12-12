@@ -12,8 +12,18 @@ fi
 range=$1
 failures=0
 
+# Dependabot cannot sign off its own commits. Exempt only its exact author
+# identity; every other commit, including a human commit that claims a bot
+# name with a different address, still needs a matching trailer. The match
+# uses commit metadata, which a committer can set, so it guards against
+# mistakes; review of the pull request still covers the rest.
+dependabot='dependabot[bot] <49699333+dependabot[bot]@users.noreply.github.com>'
+
 while IFS= read -r commit; do
 	author=$(git show -s --format='%an <%ae>' "$commit")
+	if [[ $author == "$dependabot" ]]; then
+		continue
+	fi
 	if ! git show -s --format='%B' "$commit" \
 		| git interpret-trailers --parse \
 		| grep -Fqi "Signed-off-by: $author"; then
