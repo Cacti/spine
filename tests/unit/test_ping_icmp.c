@@ -108,7 +108,20 @@ static void test_freeifaddrs(struct ifaddrs *list);
 
 /* Compile the shipped implementation into this test translation unit so its
  * resource sinks can be observed without root or Linux-only linker wrapping. */
+/* Fails the next cond_init_failures condition variable setups, as a host out
+ * of resources would. */
+static int cond_init_failures;
+
+static int test_pthread_cond_init(pthread_cond_t *cond, const pthread_condattr_t *attributes) {
+	if (cond_init_failures > 0) {
+		cond_init_failures--;
+		return EAGAIN;
+	}
+	return pthread_cond_init(cond, attributes);
+}
+
 #define socket test_socket
+#define pthread_cond_init test_pthread_cond_init
 #define close test_close
 #define fcntl test_fcntl
 #define malloc intercepted_malloc
@@ -129,6 +142,7 @@ static void test_freeifaddrs(struct ifaddrs *list);
 #include "../../src/ping/address.c"
 
 #undef socket
+#undef pthread_cond_init
 #undef close
 #undef fcntl
 #undef malloc
@@ -454,6 +468,7 @@ static int ping_reset(void **state) {
 	packet_size = ICMP_HDR_SIZE + strlen("cacti-monitoring-system");
 	packet_allocation = NULL;
 	packet_released = 0;
+	cond_init_failures = 0;
 	set.availability.icmp_uses_caps = FALSE;
 	controlled_pair[0] = -1;
 	controlled_pair[1] = -1;
@@ -612,6 +627,35 @@ static void test_matching_reply_releases_resources(void **state) {
 	assert_non_null(strstr(ping.ping_response, "Alive"));
 	assert_int_equal(packet_released, 1);
 	assert_int_equal(controlled_socket_closed, 1);
+	assert_int_equal(thread_mutex_trylock(LOCK_ICMP), 0);
+	thread_mutex_unlock(LOCK_ICMP);
+}
+
+/* A reply wait on the shared socket that cannot be set up reports the host
+ * down instead of waiting on an uninitialized condition variable, and leaves
+ * no waiter registered. */
+static void test_reply_wait_setup_failure_reports_down(void **state) {
+	host_t host;
+	ping_t ping;
+
+	(void) state;
+	use_owned_controlled_socket();
+	icmp_shared.fd = controlled_pair[0];
+	use_controlled_socket = 0;
+	socket_failures_remaining = 1;
+	controlled_reply = 1;
+	track_packet = 1;
+	cond_init_failures = 1;
+	make_host(&host, "127.0.0.1");
+	memset(&ping, 0, sizeof(ping));
+
+	assert_true(ping_icmp_shared_available());
+	assert_int_equal(ping_icmp(&host, &ping), HOST_DOWN);
+	assert_int_equal(cond_init_failures, 0);
+	assert_non_null(strstr(ping.ping_response, "unable to set up reply wait"));
+	assert_int_equal(packet_released, 1);
+	assert_null(icmp_waiters);
+	assert_int_equal(geteuid(), getuid());
 	assert_int_equal(thread_mutex_trylock(LOCK_ICMP), 0);
 	thread_mutex_unlock(LOCK_ICMP);
 }
@@ -783,7 +827,7 @@ static void test_shared_reply_for_another_waiter_is_handed_over(void **state) {
 	icmp_shared_register(&theirs);
 	icmp_shared_register(&mine);
 
-	assert_false(icmp_shared_await(&mine, get_time_as_double() + 0.05));
+	assert_false(icmp_shared_await(&mine, spine_monotonic_time() + 0.05));
 	assert_true(theirs.answered);
 	assert_false(mine.answered);
 	assert_true(recvfrom_calls > 0);
@@ -820,12 +864,39 @@ static void test_shared_waiter_does_not_read_while_another_thread_does(void **st
 	icmp_shared.reading = TRUE;
 
 	assert_int_equal(pthread_create(&reader, NULL, answer_waiter, &mine), 0);
-	assert_true(icmp_shared_await(&mine, get_time_as_double() + 2.0));
+	assert_true(icmp_shared_await(&mine, spine_monotonic_time() + 2.0));
 	assert_int_equal(pthread_join(reader, NULL), 0);
 	assert_int_equal(recvfrom_calls, 0);
 
 	icmp_shared.reading = FALSE;
 	icmp_shared_unregister(&mine);
+}
+
+/* Where a condition variable cannot use the monotonic clock (macOS), the wait
+ * converts the monotonic deadline to the wall clock: it ends at the deadline,
+ * neither at once nor late. */
+static void test_wall_clock_waiter_times_out_at_the_deadline(void **state) {
+	icmp_waiter_t mine;
+	double started;
+	double waited;
+
+	(void) state;
+	make_waiter(&mine, 9);
+	assert_true(icmp_shared_register(&mine));
+	assert_int_equal(pthread_cond_destroy(&mine.wake), 0);
+	assert_int_equal(pthread_cond_init(&mine.wake, NULL), 0);
+	mine.monotonic = FALSE;
+	icmp_shared.reading = TRUE;
+
+	started = spine_monotonic_time();
+	assert_false(icmp_shared_await(&mine, started + 0.2));
+	waited = spine_monotonic_time() - started;
+	assert_true(waited >= 0.19 && waited < 1.0);
+	assert_false(mine.answered);
+
+	icmp_shared.reading = FALSE;
+	icmp_shared_unregister(&mine);
+	assert_null(icmp_waiters);
 }
 
 /* Under a flood one reply per lock cycle falls behind the queue. A reader must
@@ -849,7 +920,7 @@ static void test_shared_reader_drains_the_queue(void **state) {
 	make_waiter(&mine, 9);
 	icmp_shared_register(&mine);
 
-	assert_true(icmp_shared_await(&mine, get_time_as_double() + 1.0));
+	assert_true(icmp_shared_await(&mine, spine_monotonic_time() + 1.0));
 	for (int i = 0; i < 3; i++) {
 		assert_true(others[i].answered);
 		icmp_shared_unregister(&others[i]);
@@ -871,6 +942,39 @@ static void *release_reader(void *argument) {
 	return NULL;
 }
 
+/* The deadline is on the monotonic clock, as every other probe deadline is.
+   A wait measured on the wall clock took it as long past and returned at
+   once, and a wall-clock step could cut the wait short or stretch it. */
+static void test_shared_wait_uses_the_monotonic_clock(void **state) {
+	icmp_waiter_t mine;
+	pthread_t reader;
+	double begin;
+
+	(void) state;
+	use_owned_controlled_socket();
+	icmp_shared.fd = controlled_pair[0];
+	controlled_reply = 1;
+	make_waiter(&mine, 9);
+	icmp_shared_register(&mine);
+	icmp_shared.reading = TRUE;
+
+	/* asleep while another thread reads, the waiter waits out its deadline */
+	begin = spine_monotonic_time();
+	assert_false(icmp_shared_await(&mine, begin + 0.2));
+	assert_true(spine_monotonic_time() - begin >= 0.19);
+
+	/* and is woken early when its reply is handed over */
+	assert_int_equal(pthread_create(&reader, NULL, answer_waiter, &mine), 0);
+	begin = spine_monotonic_time();
+	assert_true(icmp_shared_await(&mine, begin + 5.0));
+	assert_int_equal(pthread_join(reader, NULL), 0);
+	assert_true(spine_monotonic_time() - begin < 2.0);
+	assert_int_equal(recvfrom_calls, 0);
+
+	icmp_shared.reading = FALSE;
+	icmp_shared_unregister(&mine);
+}
+
 /* With per-waiter wakeups, a reader that leaves must hand the socket to a
    sleeping waiter, or that waiter sleeps through its own reply. */
 static void test_shared_reader_hands_over_on_leaving(void **state) {
@@ -889,11 +993,11 @@ static void test_shared_reader_hands_over_on_leaving(void **state) {
 	icmp_shared_register(&mine);
 	icmp_shared.reading = TRUE;
 
-	begin = get_time_as_double();
+	begin = spine_monotonic_time();
 	assert_int_equal(pthread_create(&reader, NULL, release_reader, &icmp_shared), 0);
 	assert_true(icmp_shared_await(&mine, begin + 5.0));
 	assert_int_equal(pthread_join(reader, NULL), 0);
-	assert_true(get_time_as_double() - begin < 2.0);
+	assert_true(spine_monotonic_time() - begin < 2.0);
 	assert_false(icmp_shared.reading);
 	icmp_shared_unregister(&mine);
 }
@@ -1065,7 +1169,7 @@ static void test_shared_drain_retries_after_eintr(void **state) {
 	make_waiter(&mine, 21);
 	icmp_shared_register(&mine);
 
-	assert_true(icmp_shared_await(&mine, get_time_as_double() + 1.0));
+	assert_true(icmp_shared_await(&mine, spine_monotonic_time() + 1.0));
 	/* interrupted, the reply, then the empty queue */
 	assert_int_equal(recvfrom_calls, 3);
 	icmp_shared_unregister(&mine);
@@ -1122,6 +1226,31 @@ static void test_ipv6_shared_socket_answers(void **state) {
 	socket_failures_remaining = 1;
 	memset(&ping, 0, sizeof(ping));
 	assert_int_equal(ping_icmp_ipv6(&host, &ping), HOST_UP);
+}
+
+/* The ICMPv6 reply wait fails the same way as the IPv4 one. */
+static void test_ipv6_reply_wait_setup_failure_reports_down(void **state) {
+	host_t host;
+	ping_t ping;
+
+	(void) state;
+	use_owned_controlled_socket();
+	icmp6_shared.fd = controlled_pair[0];
+	use_controlled_socket = 0;
+	socket_failures_remaining = 1;
+	controlled_reply = 1;
+	controlled_reply_v6 = 1;
+	track_packet = 1;
+	packet_size = sizeof(struct icmp6_hdr) + sizeof(icmp6_payload) - 1;
+	cond_init_failures = 1;
+	make_host6(&host);
+	memset(&ping, 0, sizeof(ping));
+
+	assert_int_equal(ping_icmp_ipv6(&host, &ping), HOST_DOWN);
+	assert_int_equal(cond_init_failures, 0);
+	assert_non_null(strstr(ping.ping_response, "unable to set up reply wait"));
+	assert_int_equal(packet_released, 1);
+	assert_null(icmp_waiters);
 }
 
 static void test_ipv6_shared_socket_timeout(void **state) {
@@ -1775,6 +1904,7 @@ int main(void) {
 		cmocka_unit_test_setup_teardown(test_empty_address_releases_packet_and_socket, ping_reset, ping_teardown),
 		cmocka_unit_test_setup_teardown(test_invalid_address_releases_packet_and_socket, ping_reset, ping_teardown),
 		cmocka_unit_test_setup_teardown(test_timeout_releases_packet_and_socket, ping_reset, ping_teardown),
+		cmocka_unit_test_setup_teardown(test_reply_wait_setup_failure_reports_down, ping_reset, ping_teardown),
 		cmocka_unit_test_setup_teardown(test_temporary_resolver_failure_retries_four_times, ping_reset, ping_teardown),
 		cmocka_unit_test_setup_teardown(test_matching_reply_releases_resources, ping_reset, ping_teardown),
 		cmocka_unit_test_setup_teardown(test_cached_capability_path_releases_resources, ping_reset, ping_teardown),
@@ -1784,7 +1914,9 @@ int main(void) {
 		cmocka_unit_test_setup_teardown(test_shared_socket_timeout_unregisters, ping_reset, ping_teardown),
 		cmocka_unit_test_setup_teardown(test_shared_reply_for_another_waiter_is_handed_over, ping_reset, ping_teardown),
 		cmocka_unit_test_setup_teardown(test_shared_waiter_does_not_read_while_another_thread_does, ping_reset, ping_teardown),
+		cmocka_unit_test_setup_teardown(test_wall_clock_waiter_times_out_at_the_deadline, ping_reset, ping_teardown),
 		cmocka_unit_test_setup_teardown(test_shared_reader_drains_the_queue, ping_reset, ping_teardown),
+		cmocka_unit_test_setup_teardown(test_shared_wait_uses_the_monotonic_clock, ping_reset, ping_teardown),
 		cmocka_unit_test_setup_teardown(test_shared_reader_hands_over_on_leaving, ping_reset, ping_teardown),
 		cmocka_unit_test_setup_teardown(test_per_ping_sockets_are_close_on_exec, ping_reset, ping_teardown),
 		cmocka_unit_test_setup_teardown(test_icmp6_reply_matching, ping_reset, ping_teardown),
@@ -1795,6 +1927,7 @@ int main(void) {
 		cmocka_unit_test_setup_teardown(test_shared_drain_retries_after_eintr, ping_reset, ping_teardown),
 		cmocka_unit_test_setup_teardown(test_shared_socket_debug_device, ping_reset, ping_teardown),
 		cmocka_unit_test_setup_teardown(test_ipv6_shared_socket_answers, ping_reset, ping_teardown),
+		cmocka_unit_test_setup_teardown(test_ipv6_reply_wait_setup_failure_reports_down, ping_reset, ping_teardown),
 		cmocka_unit_test_setup_teardown(test_ipv6_shared_socket_timeout, ping_reset, ping_teardown),
 		cmocka_unit_test_setup_teardown(test_ipv6_datagram_socket_answers, ping_reset, ping_teardown),
 		cmocka_unit_test_setup_teardown(test_ipv6_datagram_rejects_wrong_peer_addresses, ping_reset, ping_teardown),

@@ -35,11 +35,12 @@ typedef struct icmp_waiter {
 #endif
 	int answered;
 	int sleeping;
+	int monotonic; /* wake condition variable runs on CLOCK_MONOTONIC */
 } icmp_waiter_t;
 
 extern icmp_shared_t icmp_shared;
 int icmp_open_socket(int family, int type, int protocol);
-void icmp_shared_register(icmp_waiter_t *waiter);
+int icmp_shared_register(icmp_waiter_t *waiter);
 void icmp_shared_unregister(icmp_waiter_t *waiter);
 int icmp_shared_await(icmp_waiter_t *waiter, double deadline);
 void ping_wait_left(double deadline, struct timeval *timeout);

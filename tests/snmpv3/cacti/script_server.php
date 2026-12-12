@@ -12,6 +12,9 @@
 
 /* Minimal Cacti script-server protocol fixture for Spine integration tests. */
 
+/* PHP can print notices from the server's includes ahead of the banner. */
+fwrite(STDOUT, "PHP Notice:  Undefined index: fixture in /var/www/html/cacti/include/global.php on line 1\n");
+fwrite(STDOUT, "PHP Warning:  fixture warning in /var/www/html/cacti/include/global.php on line 2\n");
 fwrite(STDOUT, "Started\n");
 fflush(STDOUT);
 
