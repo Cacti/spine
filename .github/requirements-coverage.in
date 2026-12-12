@@ -15,4 +15,4 @@
 # Inc., 51 Franklin Street, Fifth Floor, Boston, MA 02110-1301, USA.
 # Only CI reporting tools; runtime dependencies remain distro-managed.
 gcovr==8.6
-diff-cover==10.5.1
+diff-cover==12.0.0
