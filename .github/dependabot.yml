@@ -67,13 +67,15 @@ updates:
     labels: [dependencies, docker]
     commit-message: {prefix: build, include: scope}
     ignore:
+      # Dependabot names these images by their path, library/<image>; the bare
+      # name matches nothing.
       # MariaDB minors are rolling non-LTS releases (11.8 is the LTS); stay on
       # the LTS line and move between lines by hand. Patch and digest updates
       # still arrive.
-      - dependency-name: mariadb
+      - dependency-name: "library/mariadb"
         update-types: ["version-update:semver-major", "version-update:semver-minor"]
       # MySQL 8.4 is the LTS line; majors are innovation releases.
-      - dependency-name: mysql
+      - dependency-name: "library/mysql"
         update-types: ["version-update:semver-major"]
 
   # Maintenance branch: target-branch is required for non-default branches.
