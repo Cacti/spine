@@ -27,6 +27,10 @@ on:
   push:
     branches: [develop]
     paths: *build_paths
+  # The images are not pinned, so a distribution update can break a lane
+  # without a change here.
+  schedule:
+    - cron: "37 3 * * 6"
   workflow_dispatch:
 
 permissions:

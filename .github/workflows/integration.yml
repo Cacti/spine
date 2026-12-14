@@ -16,6 +16,10 @@ on:
       - 'tests/snmpv3/**'
       - '.github/actions/**'
       - '.github/workflows/integration.yml'
+  # Pull requests run this only for matching paths, and a merge does not run
+  # it at all, so check develop every night.
+  schedule:
+    - cron: '19 4 * * *'
   workflow_dispatch:
 
 permissions:

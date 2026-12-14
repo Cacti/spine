@@ -7,7 +7,7 @@ SPDX-License-Identifier: LGPL-2.1-or-later
 
 `.github/workflows/distro-matrix.yml` builds Spine with Autotools and runs
 `make check` on each platform below, on every pull request and push to
-`develop` that touches the build or the sources.
+`develop` that touches the build or the sources, and once a week.
 
 ## Support policy
 
