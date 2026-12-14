@@ -1584,7 +1584,7 @@ static void run_signal_fault_case(int scenario) {
 	void (*handler)(int);
 	sigset_t blocked;
 
-	signal(SIGBUS, SIG_DFL);
+	signal(SIGABRT, SIG_DFL);
 	if (freopen("/dev/null", "w", stderr) == NULL) _exit(120);
 	set.logging.log_destination = 0;
 	if (scenario == 0) sigpipe_sigaction_fault = 1;
@@ -1604,14 +1604,16 @@ static void run_signal_fault_case(int scenario) {
 		uninstall_spine_signal_handler();
 		_exit(sigpipe_sigaction_fault == 0 ? 0 : 123);
 	}
-	if (__real_sigaction(SIGBUS, NULL, &action) != 0) _exit(124);
+	/* The handler raises its signal again, so that signal must stay blocked.
+	 * Valgrind delivers a blocked SIGBUS or SIGSEGV regardless; use SIGABRT. */
+	if (__real_sigaction(SIGABRT, NULL, &action) != 0) _exit(124);
 	handler = action.sa_handler;
 	uninstall_spine_signal_handler();
 	sigemptyset(&blocked);
-	sigaddset(&blocked, SIGBUS);
+	sigaddset(&blocked, SIGABRT);
 	if (pthread_sigmask(SIG_BLOCK, &blocked, NULL) != 0) _exit(125);
 	write_interruptions = 2;
-	handler(SIGBUS);
+	handler(SIGABRT);
 	_exit(write_interruptions == 0 ? 0 : 126);
 }
 
