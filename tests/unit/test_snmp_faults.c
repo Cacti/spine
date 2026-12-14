@@ -603,6 +603,48 @@ static void test_multi_reply_for_another_oid_is_unknown(void **state) {
 	assert_string_equal(oids[1].result, "U");
 }
 
+/* A late reply can carry the request id of a newer request. Its value belongs
+ * to another OID, but it still proves that the agent is reachable. */
+static void test_get_reply_for_another_oid_is_unknown(void **state) {
+	host_t host = {0};
+	char oid_text[sizeof(sys_descr_oid)];
+	char *result;
+
+	(void) state;
+	memcpy(oid_text, sys_descr_oid, sizeof(oid_text));
+	host.snmp.session = (void *) (uintptr_t) 1;
+	scripted_response = TRUE;
+	response_variables = 1;
+
+	result = snmp_get(&host, oid_text);
+	assert_string_equal(result, "42");
+	free(result);
+
+	response_foreign_name = TRUE;
+	result = snmp_get(&host, oid_text);
+	assert_string_equal(result, "U");
+	free(result);
+	assert_int_equal(host.snmp.status, STAT_SUCCESS);
+	assert_false(host.ignore_host);
+}
+
+static void test_get_finds_its_oid_among_other_varbinds(void **state) {
+	host_t host = {0};
+	char oid_text[sizeof(sys_descr_oid)];
+	char *result;
+
+	(void) state;
+	memcpy(oid_text, sys_descr_oid, sizeof(oid_text));
+	host.snmp.session = (void *) (uintptr_t) 1;
+	scripted_response = TRUE;
+	response_variables = 2;
+	response_reversed = TRUE;
+
+	result = snmp_get(&host, oid_text);
+	assert_string_equal(result, "42");
+	free(result);
+}
+
 static void make_variable(netsnmp_variable_list *variable, u_char type, const oid *name, size_t length) {
 	memset(variable, 0, sizeof(*variable));
 	variable->type = type;
@@ -801,6 +843,8 @@ int main(void) {
 		cmocka_unit_test_setup(test_multi_retry_budget_is_bounded_by_the_oid_count, snmp_reset),
 		cmocka_unit_test_setup(test_multi_values_follow_their_oid_not_their_position, snmp_reset),
 		cmocka_unit_test_setup(test_multi_reply_for_another_oid_is_unknown, snmp_reset),
+		cmocka_unit_test_setup(test_get_reply_for_another_oid_is_unknown, snmp_reset),
+		cmocka_unit_test_setup(test_get_finds_its_oid_among_other_varbinds, snmp_reset),
 		cmocka_unit_test_setup(test_missing_objects_are_unknown_unless_they_are_system_oids, snmp_reset),
 		cmocka_unit_test_setup(test_missing_instances_are_unknown, snmp_reset),
 		cmocka_unit_test_setup(test_exception_check_tolerates_a_missing_varbind, snmp_reset),
