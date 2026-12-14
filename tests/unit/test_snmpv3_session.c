@@ -196,7 +196,9 @@ static struct snmp_session *capture_snmp_sess_session(void *session) {
 }
 
 static int capture_synch_response(void *session, netsnmp_pdu *request, netsnmp_pdu **response) {
-	static const oid name[] = {1, 3, 6, 1, 2, 1, 1, 1, 0};
+	static const oid walked[] = {1, 3, 6, 1, 2, 1, 1, 1, 0};
+	oid name[MAX_OID_LEN];
+	size_t name_length = sizeof(walked) / sizeof(walked[0]);
 	static u_char oversized[RESULTS_BUFFER + 512];
 	long value = 42;
 
@@ -205,6 +207,13 @@ static int capture_synch_response(void *session, netsnmp_pdu *request, netsnmp_p
 	assert_non_null(request->variables);
 	request_command = request->command;
 	request_calls++;
+	/* A GET reply names the OID that was asked for; every GETNEXT here gets the
+	 * same one, so a walk stops increasing. */
+	memcpy(name, walked, sizeof(walked));
+	if (request->command == SNMP_MSG_GET) {
+		name_length = request->variables->name_length;
+		memcpy(name, request->variables->name, name_length * sizeof(oid));
+	}
 	/* Match Net-SNMP ownership, including a failed/timeout send. */
 	snmp_free_pdu(request);
 	*response = NULL;
@@ -219,7 +228,7 @@ static int capture_synch_response(void *session, netsnmp_pdu *request, netsnmp_p
 		const u_char *contents = type == ASN_INTEGER ? (const u_char *) &value : NULL;
 		size_t length = type == ASN_INTEGER ? sizeof(value) : 0;
 
-		assert_non_null(snmp_pdu_add_variable(*response, name, sizeof(name) / sizeof(name[0]), type, contents, length));
+		assert_non_null(snmp_pdu_add_variable(*response, name, name_length, type, contents, length));
 		if (reply_kind == REPLY_NAMELESS) {
 			/* Short OIDs use the varbind's inline name storage. */
 			if ((*response)->variables->name != (*response)->variables->name_loc) {
@@ -232,7 +241,7 @@ static int capture_synch_response(void *session, netsnmp_pdu *request, netsnmp_p
 	if (reply_kind == REPLY_OVERSIZED) {
 		/* A string longer than RESULTS_BUFFER makes snprint_value() fail. */
 		memset(oversized, 'a', sizeof(oversized));
-		assert_non_null(snmp_pdu_add_variable(*response, name, sizeof(name) / sizeof(name[0]), ASN_OCTET_STR, oversized, sizeof(oversized)));
+		assert_non_null(snmp_pdu_add_variable(*response, name, name_length, ASN_OCTET_STR, oversized, sizeof(oversized)));
 	}
 	if (reply_kind == REPLY_AGENT_ERROR) (*response)->errstat = SNMP_ERR_GENERR;
 	return reply_status;

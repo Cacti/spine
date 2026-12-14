@@ -323,6 +323,34 @@ static int snmp_decode_session_error(host_t *host, const char *text_oid, const c
 	return status;
 }
 
+/*! \fn static const struct variable_list *snmp_match_varbind(const struct variable_list *positional, const struct variable_list *variables, const char *text_oid)
+ *  \brief finds the reply varbind that names a requested OID.
+ *
+ *  Agents normally answer in request order, so the varbind at the request's
+ *  position is tried first. An agent that reorders or drops varbinds, or a
+ *  late reply to an earlier request, would otherwise have one OID's value
+ *  used for another.
+ *
+ *  \return the matching varbind, or NULL when the reply does not name it
+ */
+static const struct variable_list *snmp_match_varbind(const struct variable_list *positional,
+	const struct variable_list *variables, const char *text_oid) {
+	oid name[MAX_OID_LEN];
+	size_t length = MAX_OID_LEN;
+
+	if (!snmp_parse_oid(text_oid, name, &length)) return NULL;
+	if (positional != NULL && positional->name != NULL &&
+		snmp_oid_compare(positional->name, positional->name_length, name, length) == 0) {
+		return positional;
+	}
+	for (const struct variable_list *variable = variables; variable != NULL; variable = variable->next_variable) {
+		if (variable->name != NULL && snmp_oid_compare(variable->name, variable->name_length, name, length) == 0) {
+			return variable;
+		}
+	}
+	return NULL;
+}
+
 static int snmp_get_response(host_t *host, const char *text_oid, const snmp_reply_t *reply, char *output) {
 	if (reply->status == STAT_DESCRIP_ERROR) {
 		SET_UNDEFINED(output);
@@ -334,8 +362,14 @@ static int snmp_get_response(host_t *host, const char *text_oid, const snmp_repl
 			SET_UNDEFINED(output);
 			return STAT_ERROR;
 		}
-		if (reply->response->errstat == SNMP_ERR_NOERROR && reply->response->variables != NULL && reply->response->variables->name != NULL) {
-			return snmp_get_variable(host, text_oid, reply->response->variables, output);
+		if (reply->response->errstat == SNMP_ERR_NOERROR && reply->response->variables != NULL) {
+			const struct variable_list *variable = snmp_match_varbind(reply->response->variables, reply->response->variables, text_oid);
+
+			if (variable != NULL) return snmp_get_variable(host, text_oid, variable, output);
+			/* The agent answered, so only this value is unknown. */
+			SPINE_LOG_HIGH(("Device[%i] WARNING: SNMP reply does not name OID '%s'", host->id, text_oid));
+			SET_UNDEFINED(output);
+			return STAT_SUCCESS;
 		}
 		/* An agent error (noSuchName, genErr, ...) or a reply without a usable
 		 * varbind still proves the agent is reachable, so availability keeps
@@ -590,33 +624,6 @@ static bool snmp_multi_error_index(snmp_oids_t *oids, int count, long error_inde
  */
 
 
-/*! \fn static const struct variable_list *snmp_multi_match(const struct variable_list *positional, const struct variable_list *variables, const char *text_oid)
- *  \brief finds the reply varbind that names a requested OID.
- *
- *  Agents normally answer in request order, so the varbind at the request's
- *  position is tried first. An agent that reorders or drops varbinds would
- *  otherwise have one OID's value stored against another data source.
- *
- *  \return the matching varbind, or NULL when the reply does not name it
- */
-static const struct variable_list *snmp_multi_match(const struct variable_list *positional,
-	const struct variable_list *variables, const char *text_oid) {
-	oid name[MAX_OID_LEN];
-	size_t length = MAX_OID_LEN;
-
-	if (!snmp_parse_oid(text_oid, name, &length)) return NULL;
-	if (positional != NULL && positional->name != NULL &&
-		snmp_oid_compare(positional->name, positional->name_length, name, length) == 0) {
-		return positional;
-	}
-	for (const struct variable_list *variable = variables; variable != NULL; variable = variable->next_variable) {
-		if (variable->name != NULL && snmp_oid_compare(variable->name, variable->name_length, name, length) == 0) {
-			return variable;
-		}
-	}
-	return NULL;
-}
-
 static void snmp_multi_values(const host_t *host, snmp_oids_t *oids, int count, const struct variable_list *variables) {
 	const struct variable_list *positional = variables;
 
@@ -624,7 +631,7 @@ static void snmp_multi_values(const host_t *host, snmp_oids_t *oids, int count, 
 		const struct variable_list *variable;
 
 		if (IS_UNDEFINED(oids[index].result)) continue;
-		variable = snmp_multi_match(positional, variables, oids[index].oid);
+		variable = snmp_match_varbind(positional, variables, oids[index].oid);
 		if (positional != NULL) positional = positional->next_variable;
 		if (variable == NULL) {
 			SPINE_LOG_HIGH(("Device[%i] WARNING: SNMP reply does not name OID '%s'", host->id, oids[index].oid));

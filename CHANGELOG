@@ -3,6 +3,7 @@ The Cacti Group | spine
 1.3.0
 -feature: Combine a polled Device's availability with its Stream data: with Stream Availability And it is down while its Stream data is silent, with Or it is up while that data arrives although its own check fails; a Stream state not refreshed for two polling cycles is ignored
 -feature#612: Prefer MariaDB Connector/C discovery while retaining MySQL Connector/C compatibility
+-issue: Treat an SNMP GET reply that does not name the requested OID as unknown, so a late reply cannot queue a false re-index or change the system details
 -issue#60: Warn at startup when the spine and Cacti versions come from different release lines
 -issue#263: Unify the debug message prefix so a single poll no longer logs two orders
 -issue#360: If a Remote Data Collector has not devices, spine does not properly register itself
