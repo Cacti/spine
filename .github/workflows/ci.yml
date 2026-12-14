@@ -386,7 +386,7 @@ jobs:
             --txt --print-summary \
             --xml coverage.xml \
             --html-details coverage.html \
-            --fail-under-line 7
+            --fail-under-line 99
 
       - name: Enforce changed-line coverage
         if: github.event_name == 'pull_request'

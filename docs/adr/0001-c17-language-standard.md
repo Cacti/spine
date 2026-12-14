@@ -64,8 +64,8 @@ These rules stay as they are:
 
 The language mode no longer depends on which compiler a packager has. CI
 builds with GCC 13 and Clang 18 on Ubuntu 24.04, Apple Clang on macOS, and
-GCC 16 on Fedora 44, whose default is `gnu23`. The weekly Rocky Linux
-workflow covers GCC 11. No CI job covers the GCC 8 floor yet; it was checked
+GCC 16 on Fedora 44, whose default is `gnu23`. The Rocky Linux 9
+lane of the distro matrix covers GCC 11. No CI job covers the GCC 8 floor yet; it was checked
 by hand on Rocky Linux 8.
 
 New code may use `_Static_assert` and `_Noreturn`. Check `<stdatomic.h>`
