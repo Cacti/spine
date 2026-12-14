@@ -36,7 +36,8 @@
 #include "app/spine.h"
 
 #define WAIT_THREADS 4
-#define WAIT_TIMEOUT_MS 400
+/* Long enough that Valgrind's start-up cost stays well below one timeout. */
+#define WAIT_TIMEOUT_MS 1500
 
 typedef struct {
 	host_t host;
