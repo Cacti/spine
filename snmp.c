@@ -645,6 +645,38 @@ int snmp_format_value(char *output, size_t output_len, struct variable_list *var
 	return TRUE;
 }
 
+/*! \fn static struct variable_list *snmp_match_varbind(struct variable_list *positional, struct variable_list *variables, const oid *name, size_t name_len)
+ *  \brief finds the reply varbind that names a requested OID
+ *  \param positional the varbind at the request's position, or NULL
+ *  \param variables the first varbind of the reply
+ *  \param name the requested OID
+ *  \param name_len the length of the requested OID
+ *
+ *	Agents normally answer in request order, so the varbind at the request's
+ *  position is tried first. An agent that reorders or drops varbinds, or a
+ *  late reply to an earlier request, would otherwise have one OID's value
+ *  used for another.
+ *
+ *  \return the matching varbind, or NULL when the reply does not name the OID
+ *
+ */
+static struct variable_list *snmp_match_varbind(struct variable_list *positional,
+	struct variable_list *variables, const oid *name, size_t name_len) {
+	if (positional != NULL && positional->name != NULL &&
+		snmp_oid_compare(positional->name, positional->name_length, name, name_len) == 0) {
+		return positional;
+	}
+
+	for (; variables != NULL; variables = variables->next_variable) {
+		if (variables->name != NULL &&
+			snmp_oid_compare(variables->name, variables->name_length, name, name_len) == 0) {
+			return variables;
+		}
+	}
+
+	return NULL;
+}
+
 /*! \fn char *snmp_get_base(host_t *current_host, char *snmp_oid, bool should_fail)
  *  \brief performs a single snmp_get for a specific snmp OID
  *
@@ -722,13 +754,14 @@ char *snmp_get_base(host_t *current_host, char *snmp_oid, bool should_fail) {
 
 				SET_UNDEFINED(result_string);
 				status = STAT_ERROR;
-			} else if (response->errstat == SNMP_ERR_NOERROR &&
-				response->variables != NULL &&
-				response->variables->name != NULL) {
+			} else if (response->errstat == SNMP_ERR_NOERROR && response->variables != NULL) {
+				vars = snmp_match_varbind(response->variables, response->variables, anOID, anOID_len);
 
-				vars = response->variables;
-
-				if (vars->type == SNMP_NOSUCHOBJECT) {
+				if (vars == NULL) {
+					/* The agent answered, so only this value is unknown. */
+					SET_UNDEFINED(result_string);
+					SPINE_LOG_HIGH(("WARNING: SNMP reply does not name oid '%s' for Device[%i]", snmp_oid, current_host->id));
+				} else if (vars->type == SNMP_NOSUCHOBJECT) {
 					if (!strstr(snmp_oid, ".1.3.6.1.2.1.1.1.0") && !strstr(snmp_oid, ".1.3.6.1.2.1.1.3.0")) {
 						SET_UNDEFINED(result_string);
 						status = STAT_ERROR;
@@ -1073,6 +1106,7 @@ void snmp_get_multi(host_t *current_host, target_t *poller_items, snmp_oids_t *s
 	struct snmp_pdu *pdu       = NULL;
 	struct snmp_pdu *response  = NULL;
 	struct variable_list *vars = NULL;
+	struct variable_list *match;
 	int status;
 	int attempts = 0;
 	int i;
@@ -1135,13 +1169,22 @@ void snmp_get_multi(host_t *current_host, target_t *poller_items, snmp_oids_t *s
 			if (response->errstat == SNMP_ERR_NOERROR) {
 				vars = response->variables;
 
-				for (i = 0; i < num_oids && vars; i++) {
+				for (i = 0; i < num_oids; i++) {
 					if (!IS_UNDEFINED(snmp_oids[i].result)) {
-						snmp_format_value(temp_result, sizeof(temp_result), vars);
+						match = snmp_match_varbind(vars, response->variables, name[i].name, name[i].name_len);
 
-						snprintf(snmp_oids[i].result, RESULTS_BUFFER, "%s", trim(temp_result));
+						if (match != NULL) {
+							snmp_format_value(temp_result, sizeof(temp_result), match);
 
-						vars = vars->next_variable;
+							snprintf(snmp_oids[i].result, RESULTS_BUFFER, "%s", trim(temp_result));
+						} else {
+							SPINE_LOG_HIGH(("WARNING: SNMP reply does not name oid '%s' for Device[%i]", snmp_oids[i].oid, current_host->id));
+							SET_UNDEFINED(snmp_oids[i].result);
+						}
+
+						if (vars != NULL) {
+							vars = vars->next_variable;
+						}
 					}
 				}
 			} else {

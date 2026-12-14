@@ -376,7 +376,16 @@ static unsigned char auth_key[USM_AUTH_KU_LEN];
 static int replies,reply_phase;
 static struct snmp_session active_request_session;
 static struct snmp_session *capture_session(void *session){(void)session;active_request_session.version=SNMP_VERSION_3;return &active_request_session;}
-static int capture_response(void *session,struct snmp_pdu *request,struct snmp_pdu **response){oid name[]={1,3,6,1,2,1,1,3,0};long value=42;(void)session;replies++;snmp_free_pdu(request);
+/* Phases from 3 answer with values 10, 11, ... for the requested OIDs: in order
+ * (3), reversed (4), under another name (5) or without the first one (6). */
+static struct snmp_pdu *named_response(const struct snmp_pdu *request){const struct variable_list *asked;struct snmp_pdu *reply=snmp_pdu_create(SNMP_MSG_RESPONSE);oid names[4][MAX_OID_LEN],other[]={1,3,6,1,2,1,1,99,0};size_t lengths[4];int total=0,i;
+ assert(reply);reply->errstat=SNMP_ERR_NOERROR;reply->errindex=0;
+ for(asked=request->variables;asked!=NULL;asked=asked->next_variable){assert(total<4);memcpy(names[total],asked->name,asked->name_length*sizeof(oid));lengths[total++]=asked->name_length;}
+ for(i=reply_phase==6?1:0;i<total;i++){int source=reply_phase==4?total-1-i:i;long value=10+source;
+  if(reply_phase==5)snmp_pdu_add_variable(reply,other,9,ASN_INTEGER,(const unsigned char*)&value,sizeof(value));
+  else snmp_pdu_add_variable(reply,names[source],lengths[source],ASN_INTEGER,(const unsigned char*)&value,sizeof(value));}
+ return reply;}
+static int capture_response(void *session,struct snmp_pdu *request,struct snmp_pdu **response){oid name[]={1,3,6,1,2,1,1,3,0};long value=42;(void)session;replies++;if(reply_phase>=3){*response=named_response(request);snmp_free_pdu(request);return STAT_SUCCESS;}snmp_free_pdu(request);
  if(reply_phase==2){oid row[]={1,3,6,1,2,1,2,2,1,1,1};*response=snmp_pdu_create(SNMP_MSG_RESPONSE);assert(*response);(*response)->errstat=SNMP_ERR_NOERROR;(*response)->errindex=0;
   /* one row, then the agent reports endOfMibView for the next OID */
   if(replies==1)snmp_pdu_add_variable(*response,row,11,ASN_INTEGER,(const unsigned char*)&value,sizeof(value));
@@ -407,6 +416,23 @@ int main(void){static int devices[100];char password[]="authpass123";int count;d
  snmp_get_multi(&host,items,oids,2);assert(host.snmp_status==STAT_ERROR&&strcmp(oids[0].result,"U")==0&&strcmp(oids[1].result,"U")==0);
  reply_phase=1;replies=0;memset(oids[0].result,0,sizeof(oids[0].result));memset(oids[1].result,0,sizeof(oids[1].result));snmp_get_multi(&host,items,oids,2);assert(replies<=2&&strcmp(oids[0].result,"U")==0&&strcmp(oids[1].result,"U")==0);
  reply_phase=2;replies=0;assert(snmp_count(&host,".1.3.6.1.2.1.2.2.1.1")==1&&replies==2);
+ /* a value belongs to the OID its varbind names, not to its position */
+ {static const struct {int phase;const char *first,*second,*third;} cases[]={{3,"10","11","12"},{4,"10","11","12"},{5,"U","U","U"},{6,"U","11","12"}};size_t c;char *value;target_t three[3]={0};snmp_oids_t many[3]={0};
+  strcpy(many[0].oid,".1.3.6.1.2.1.1.3.0");strcpy(many[1].oid,".1.3.6.1.2.1.1.5.0");strcpy(many[2].oid,".1.3.6.1.2.1.1.6.0");
+  for(c=0;c<sizeof(cases)/sizeof(cases[0]);c++){int i;reply_phase=cases[c].phase;for(i=0;i<3;i++)memset(many[i].result,0,sizeof(many[i].result));
+   snmp_get_multi(&host,three,many,3);assert(host.snmp_status==STAT_SUCCESS&&!host.ignore_host);
+   assert(strcmp(many[0].result,cases[c].first)==0&&strcmp(many[1].result,cases[c].second)==0&&strcmp(many[2].result,cases[c].third)==0);}
+  /* an OID that is already undefined is not sent and takes no value */
+  reply_phase=3;strcpy(many[0].oid,"not an oid");for(c=0;c<3;c++)memset(many[c].result,0,sizeof(many[c].result));snmp_get_multi(&host,three,many,3);
+  assert(strcmp(many[0].result,"U")==0&&strcmp(many[1].result,"10")==0&&strcmp(many[2].result,"11")==0);
+  value=snmp_get(&host,".1.3.6.1.2.1.1.3.0");assert(strcmp(value,"10")==0);free(value);
+  reply_phase=5;value=snmp_get(&host,".1.3.6.1.2.1.1.3.0");assert(strcmp(value,"U")==0&&host.snmp_status==STAT_SUCCESS&&!host.ignore_host);free(value);}
+ /* a rejected reply leaves the stored system details alone */
+ {MYSQL mysql;assert(mysql_init(&mysql)!=NULL);host.snmp_sysUpTimeInstance=4200;
+  strcpy(host.snmp_sysDescr,"descr");strcpy(host.snmp_sysObjectID,"object");strcpy(host.snmp_sysContact,"contact");strcpy(host.snmp_sysName,"name");strcpy(host.snmp_sysLocation,"location");
+  reply_phase=5;get_system_information(&host,&mysql,1);
+  assert(strcmp(host.snmp_sysDescr,"descr")==0&&strcmp(host.snmp_sysObjectID,"object")==0&&strcmp(host.snmp_sysContact,"contact")==0&&strcmp(host.snmp_sysName,"name")==0&&strcmp(host.snmp_sysLocation,"location")==0&&host.snmp_sysUpTimeInstance==4200);
+  reply_phase=3;get_system_information(&host,&mysql,1);assert(strcmp(host.snmp_sysDescr,"10")==0&&strcmp(host.snmp_sysLocation,"10")==0);mysql_close(&mysql);}
  }return 0;}
 '''
 path = out / "snmp-security-contract.c"
