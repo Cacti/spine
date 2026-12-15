@@ -16,10 +16,11 @@
 }
 
 # Net-SNMP numbers every request and message from two process-wide counters.
-# Its locks around them compile to nothing except on Windows, so requests on
-# different sessions race there. Spine cannot guard them without serializing
-# every SNMP request. Each session matches a reply against its own requests
-# only, so two sessions using the same number do not mix up their replies.
+# Distribution builds leave out the locks around them (--enable-reentrant), so
+# requests on different sessions race there. Spine cannot guard them without
+# serializing every SNMP request. Each session matches a reply against its own
+# requests only, but a stalled thread can set a counter back, so a session may
+# rarely reuse a recent number.
 {
    net-snmp request id counter has no lock
    Helgrind:Race
