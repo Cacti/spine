@@ -33,6 +33,9 @@ static int close_waiting;
 static int close_released;
 static _Thread_local int closing_owner;
 extern int __real_pipe(int descriptors[2]);
+#ifdef HAVE_PIPE2
+extern int __real_pipe2(int descriptors[2], int flags);
+#endif
 extern int __real_fcntl(int fd, int command, ...);
 extern int __real_pthread_create(pthread_t *, const pthread_attr_t *, void *(*) (void *), void *);
 extern ssize_t __real_read(int, void *, size_t);
@@ -54,6 +57,16 @@ int __wrap_pipe(int descriptors[2]) {
 	}
 	return __real_pipe(descriptors);
 }
+
+#ifdef HAVE_PIPE2
+int __wrap_pipe2(int descriptors[2], int flags) {
+	if (injected_fault == 1) {
+		errno = EMFILE;
+		return -1;
+	}
+	return __real_pipe2(descriptors, flags);
+}
+#endif
 
 int __wrap_fcntl(int fd, int command, ...) {
 	va_list args;
