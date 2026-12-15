@@ -32,12 +32,22 @@ jobs:
           PR_NUMBER: ${{ github.event.pull_request.number }}
         run: |
           # A pull request is checked with the open PRs it is stacked on, so an
-          # unrelated PR that conflicts cannot fail this one. A push to
-          # develop or a manual run audits every open stack.
+          # unrelated PR that conflicts cannot fail this one. A push to develop
+          # or a manual run audits every open stack. Those PRs are not part of
+          # the pushed commit, so a conflict there is a warning, not a failure.
+          audit=(python3 tests/tools/verify_pr_stack.py --repository "$GH_REPO" --other-root 1.2.x --fetch --output pr-stack-audit.json)
           if [ -n "$PR_NUMBER" ]; then
-            python3 tests/tools/verify_pr_stack.py --repository "$GH_REPO" --other-root 1.2.x --pull-request "$PR_NUMBER" --fetch --output pr-stack-audit.json
+            "${audit[@]}" --pull-request "$PR_NUMBER"
           else
-            python3 tests/tools/verify_pr_stack.py --repository "$GH_REPO" --other-root 1.2.x --fetch --output pr-stack-audit.json
+            # Status 3 means the open PRs do not stack cleanly. Anything else,
+            # such as a failed GitHub request, means the audit did not complete.
+            status=0
+            "${audit[@]}" || status=$?
+            if [ "$status" -eq 3 ]; then
+              echo "::warning::The open pull requests do not form clean stacks. See the log and the pr-stack-audit artifact."
+            elif [ "$status" -ne 0 ]; then
+              exit "$status"
+            fi
           fi
       - name: Preserve exact revision evidence
         if: always()

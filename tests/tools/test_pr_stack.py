@@ -2,11 +2,14 @@
 # SPDX-FileCopyrightText: 2026 The Cacti Group
 # SPDX-License-Identifier: LGPL-2.1-or-later
 """Real Git fixtures for squash/restack, conflict detection and isolation."""
+import json
 from pathlib import Path
+import subprocess
+import sys
 import tempfile
 import unittest
 
-from verify_pr_stack import StackError, changed_paths, group_stacks, order_prs, run, scope_to_pull_request, verify
+from verify_pr_stack import UNCLEAN_STACK_EXIT, StackError, changed_paths, group_stacks, order_prs, run, scope_to_pull_request, verify
 
 
 class StackTests(unittest.TestCase):
@@ -66,13 +69,39 @@ class StackTests(unittest.TestCase):
     def test_scope_keeps_the_pull_request_and_what_it_is_stacked_on(self):
         prs = self.stack()
         other = self.pr(9, 'unrelated', self.root, 'develop', self.root)
-        groups = group_stacks([other, *prs], 'Cacti/spine', ['develop'])
-        root, chain = scope_to_pull_request(groups, 2)
-        self.assertEqual((root, [pr['number'] for pr in chain]), ('develop', [1, 2]))
-        root, chain = scope_to_pull_request(groups, 9)
-        self.assertEqual([pr['number'] for pr in chain], [9])
+        roots = [('Cacti/spine', 'develop')]
+        self.assertEqual([pr['number'] for pr in scope_to_pull_request([other, *prs[::-1]], 2, roots)], [2, 1])
+        self.assertEqual([pr['number'] for pr in scope_to_pull_request([other, *prs], 9, roots)], [9])
         with self.assertRaises(StackError):
-            scope_to_pull_request(groups, 77)
+            scope_to_pull_request([other, *prs], 77, roots)
+        # A PR that merges develop into another branch is not its parent.
+        back_merge = self.pr(8, 'develop', self.root, '1.2.x', self.root)
+        self.assertEqual([pr['number'] for pr in scope_to_pull_request([back_merge, *prs], 1, roots)], [1])
+
+    def test_another_stack_cannot_fail_a_pull_request(self):
+        prs = self.stack()
+        orphan = self.pr(9, 'orphan', self.root, 'deleted', self.root)
+        inventory = json.dumps([orphan, *prs])
+        self.assertEqual(self.exit_status(inventory, '--pull-request', '2'), 0)
+        audit = json.loads((self.repo.parent / 'audit.json').read_text())
+        self.assertEqual(audit['dependency_order'], [1, 2])
+        self.assertEqual(self.exit_status(inventory, '--pull-request', '9'), UNCLEAN_STACK_EXIT)
+        self.assertEqual(self.exit_status(inventory), UNCLEAN_STACK_EXIT)
+        # Its own parents still count.
+        self.assertEqual(self.exit_status(json.dumps([orphan, prs[1]]), '--pull-request', '2'), UNCLEAN_STACK_EXIT)
+        cycle = json.loads(json.dumps(prs))
+        cycle[0]['base'] = cycle[1]['head']
+        self.assertEqual(self.exit_status(json.dumps(cycle), '--pull-request', '2'), UNCLEAN_STACK_EXIT)
+
+    def test_a_deleted_fork_does_not_stop_the_audit(self):
+        prs = self.stack()
+        for number in (8, 9):
+            prs.append(self.pr(number, 'gone', self.root, 'develop', self.root))
+            prs[-1]['head']['repo'] = None
+        inventory = json.dumps(prs)
+        self.assertEqual(self.exit_status(inventory), 0)
+        self.assertEqual(self.exit_status(inventory, '--pull-request', '2'), 0)
+        self.assertEqual(self.exit_status(inventory, '--pull-request', '9'), 0)
 
     def test_restack_reports_the_paths_it_carries(self):
         prs = self.stack()
@@ -166,6 +195,28 @@ class StackTests(unittest.TestCase):
         checkout = self.repo.parent / 'checkout'
         self.git('worktree', 'add', '--detach', str(checkout), 'two')
         self.assertTrue(verify(checkout, prs, 'Cacti/spine')['all_clean'])
+
+    def exit_status(self, inventory, *arguments):
+        path = self.repo.parent / 'inventory.json'
+        path.write_text(inventory)
+        tool = Path(__file__).with_name('verify_pr_stack.py')
+        return subprocess.run([sys.executable, str(tool), '--source', str(self.repo), '--inventory', str(path),
+                               '--output', str(self.repo.parent / 'audit.json'), *arguments],
+                              capture_output=True, check=False).returncode
+
+    def test_only_an_unclean_stack_has_its_own_exit_status(self):
+        prs = self.stack()
+        self.assertEqual(self.exit_status(json.dumps(prs)), 0)
+        self.assertEqual(self.exit_status(json.dumps(prs[1:])), UNCLEAN_STACK_EXIT)
+        conflicting = json.loads(json.dumps(prs))
+        conflicting[1]['base'] = conflicting[0]['base']
+        self.assertEqual(self.exit_status(json.dumps(conflicting)), UNCLEAN_STACK_EXIT)
+        # A broken audit says nothing about the open pull requests.
+        self.assertEqual(self.exit_status('not json'), 1)
+        missing = json.loads(json.dumps(prs))
+        missing[0]['head']['sha'] = '0' * 40
+        self.assertEqual(self.exit_status(json.dumps(missing)), 1)
+        self.assertEqual(self.exit_status(json.dumps(prs), '--pull-request', '99'), 1)
 
     def test_empty_stack(self):
         self.assertEqual(verify(self.repo, [], 'Cacti/spine')['dependency_order'], [])
