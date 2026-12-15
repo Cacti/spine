@@ -255,6 +255,19 @@ AC_TYPE_SIZE_T
 AC_CHECK_FUNCS(malloc calloc gettimeofday strerror strtoll getifaddrs if_nametoindex)
 # Shared ICMP waits use a monotonic condition variable where it exists.
 AC_CHECK_FUNCS([pthread_condattr_setclock])
+# Call pipe2() with its real prototype. AC_CHECK_FUNCS declares its own, which
+# conflicts when CFLAGS already include <unistd.h>, as the coverage build does.
+AC_MSG_CHECKING([for pipe2])
+AC_LINK_IFELSE([AC_LANG_PROGRAM([[
+#ifndef _GNU_SOURCE
+#define _GNU_SOURCE
+#endif
+#include <fcntl.h>
+#include <unistd.h>
+]], [[int fds[2]; return pipe2(fds, O_CLOEXEC);]])],
+  [AC_MSG_RESULT([yes])
+   AC_DEFINE([HAVE_PIPE2], [1], [Define to 1 if you have the pipe2 function.])],
+  [AC_MSG_RESULT([no])])
 
 # ****************** Solaris Privileges Check ***********************
 
