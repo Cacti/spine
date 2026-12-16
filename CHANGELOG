@@ -98,7 +98,7 @@ The Cacti Group | spine
 -issue#632: Remove the USING_TPOPEN/--enable-popen native popen() fallback in exec_poll(), which could not track or kill a timed-out child
 -issue#632: Stop spine_reap_child_bounded() from sleeping a flat second per attempt on SOLAR_THREAD builds, which could block nft_pclose() for seconds instead of its intended ~20ms brief allowance
 -issue#632: Bound the EINTR retry loops in spine_reap_child_bounded() and nft_sweep_abandoned(), and SIGKILL a child before parking it when waitpid() itself errors
--issue: Record the uptime an Uptime Goes Backwards check reads on the Device every poll, on the main server too from a Remote Data Collector, as a light automatic --mibs refresh
+-issue#732: Record the uptime an Uptime Goes Backwards check reads on the Device every poll, on the main server too from a Remote Data Collector, as a light automatic --mibs refresh
 
 1.2.31
 -issue#365: Removing Backtrace Support
