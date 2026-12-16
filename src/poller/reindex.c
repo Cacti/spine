@@ -102,12 +102,17 @@ bool parse_uptime(const char *text, unsigned long long *ticks) {
 }
 
 /* Uptime Goes Backwards read the uptime this poll, so record it on the
- * Device as a light, automatic --mibs refresh. FALSE when a write failed. */
-static bool record_device_uptime(const reindex_evaluation_t *evaluation, host_t *host, const char *sysUptime) {
+ * Device as a light, automatic --mibs refresh.  Prefer the agent uptime, as
+ * --mibs does, and fall back to the system uptime.  FALSE when a write failed. */
+static bool record_device_uptime(const reindex_evaluation_t *evaluation, host_t *host, const char *sysUptime, const unsigned long long *hrUptime) {
 	unsigned long long ticks;
 	char query[BUFSIZE];
 
-	if (evaluation->work->host_thread != 1 || !parse_uptime(sysUptime, &ticks)) return TRUE;
+	if (evaluation->work->host_thread != 1) return TRUE;
+	if (!parse_uptime(sysUptime, &ticks)) {
+		if (hrUptime == NULL) return TRUE;
+		ticks = *hrUptime;
+	}
 
 	host->system.snmp_sysUpTimeInstance = ticks;
 	snprintf(query, sizeof(query), "UPDATE host SET snmp_sysUpTimeInstance='%llu' WHERE id='%i'", ticks, host->id);
@@ -337,6 +342,8 @@ bool poll_host_reindex(host_t *host, reindex_t *reindex, const char *query,
 			SPINE_LOG_DEVICE(host->id, POLLER_VERBOSITY_DEBUG, ("Device[%i] HT[%i] DEBUG: RECACHE: Processing %i items in the auto reindex cache for '%s'", host->id, thread, count, host->hostname));
 		}
 		char sysUptime[BUFSIZE] = "";
+		unsigned long long hrUptime = 0;
+		bool hrUptime_found = FALSE;
 		int last_data_query_id = 0;
 		bool previous_assert_failure = FALSE;
 		MYSQL_ROW row;
@@ -350,10 +357,14 @@ bool poll_host_reindex(host_t *host, reindex_t *reindex, const char *query,
 			bool unavailable = FALSE;
 			char *value = poll_reindex_action(host, reindex, thread, sysUptime, &unavailable);
 			if (unavailable) continue;
+			/* hrSystemUptime, the system rather than the agent uptime */
+			if (reindex->action == POLLER_ACTION_SNMP && strstr(reindex->arg1, ".1.3.6.1.2.1.25.1.1.0") && parse_uptime(value, &hrUptime)) {
+				hrUptime_found = TRUE;
+			}
 			if (evaluate_reindex_assertion(evaluation, reindex, value)) previous_assert_failure = TRUE;
 			SPINE_FREE(value);
 		}
-		uptime_recorded = record_device_uptime(evaluation, host, sysUptime);
+		uptime_recorded = record_device_uptime(evaluation, host, sysUptime, hrUptime_found ? &hrUptime : NULL);
 		db_free_result(result);
 	}
 	/* Item polling opens a new session after reindex work has finished. */
