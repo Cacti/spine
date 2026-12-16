@@ -29,6 +29,9 @@ extern void __real_mysql_free_result(MYSQL_RES *);
 extern unsigned int __real_mysql_num_fields(MYSQL_RES *);
 extern int __real_posix_spawnattr_setpgroup(posix_spawnattr_t *, pid_t);
 extern int __real_pipe(int[2]);
+#ifdef HAVE_PIPE2
+extern int __real_pipe2(int descriptors[2], int flags);
+#endif
 extern int __real_socketpair(int, int, int, int[2]);
 extern int __real_posix_spawn(pid_t *, const char *, const posix_spawn_file_actions_t *,
 	const posix_spawnattr_t *, char *const[], char *const[]);
@@ -470,6 +473,17 @@ int __wrap_pipe(int descriptors[2]) {
 	}
 	return __real_pipe(descriptors);
 }
+
+#ifdef HAVE_PIPE2
+int __wrap_pipe2(int descriptors[2], int flags) {
+	if (pipe_failures > 0) {
+		pipe_failures--;
+		errno = EMFILE;
+		return -1;
+	}
+	return __real_pipe2(descriptors, flags);
+}
+#endif
 
 int __wrap_socketpair(int domain, int type, int protocol, int descriptors[2]) {
 	if (socketpair_failures > 0) {
@@ -1584,7 +1598,7 @@ static void run_signal_fault_case(int scenario) {
 	void (*handler)(int);
 	sigset_t blocked;
 
-	signal(SIGBUS, SIG_DFL);
+	signal(SIGABRT, SIG_DFL);
 	if (freopen("/dev/null", "w", stderr) == NULL) _exit(120);
 	set.logging.log_destination = 0;
 	if (scenario == 0) sigpipe_sigaction_fault = 1;
@@ -1604,14 +1618,16 @@ static void run_signal_fault_case(int scenario) {
 		uninstall_spine_signal_handler();
 		_exit(sigpipe_sigaction_fault == 0 ? 0 : 123);
 	}
-	if (__real_sigaction(SIGBUS, NULL, &action) != 0) _exit(124);
+	/* The handler raises its signal again, so that signal must stay blocked.
+	 * Valgrind delivers a blocked SIGBUS or SIGSEGV regardless; use SIGABRT. */
+	if (__real_sigaction(SIGABRT, NULL, &action) != 0) _exit(124);
 	handler = action.sa_handler;
 	uninstall_spine_signal_handler();
 	sigemptyset(&blocked);
-	sigaddset(&blocked, SIGBUS);
+	sigaddset(&blocked, SIGABRT);
 	if (pthread_sigmask(SIG_BLOCK, &blocked, NULL) != 0) _exit(125);
 	write_interruptions = 2;
-	handler(SIGBUS);
+	handler(SIGABRT);
 	_exit(write_interruptions == 0 ? 0 : 126);
 }
 
