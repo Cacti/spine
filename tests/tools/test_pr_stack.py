@@ -9,7 +9,7 @@ import sys
 import tempfile
 import unittest
 
-from verify_pr_stack import UNCLEAN_STACK_EXIT, StackError, changed_paths, group_stacks, order_prs, run, scope_to_pull_request, verify
+from verify_pr_stack import UNCLEAN_STACK_EXIT, StackError, UncleanStack, changed_paths, group_stacks, order_prs, run, scope_to_pull_request, verify
 
 
 class StackTests(unittest.TestCase):
@@ -217,6 +217,31 @@ class StackTests(unittest.TestCase):
         missing[0]['head']['sha'] = '0' * 40
         self.assertEqual(self.exit_status(json.dumps(missing)), 1)
         self.assertEqual(self.exit_status(json.dumps(prs), '--pull-request', '99'), 1)
+
+    def test_workflow_compares_with_the_unclean_stack_status(self):
+        # The workflow tells a stack that does not restack cleanly from a crashed audit by this number.
+        self.assertEqual(UNCLEAN_STACK_EXIT, 3)
+        workflow = Path(__file__).parents[2] / '.github/workflows/pr-stack.yml'
+        self.assertIn(f'[ "$status" -eq {UNCLEAN_STACK_EXIT} ]', workflow.read_text())
+
+    def dropped_by_restack(self):
+        # Upstream renames the file that the pull request edits, so the replay applies the edit
+        # to the new name and the pull request's own path is left out of the restacked tree.
+        (self.repo / 'file').write_text(''.join(f'line {n}\n' for n in range(10)))
+        self.root = self.commit()
+        self.git('checkout', '-b', 'edit')
+        (self.repo / 'file').write_text(''.join(f'line {n}\n' for n in range(9)) + 'edited\n')
+        head = self.commit()
+        self.git('checkout', 'develop')
+        self.git('mv', 'file', 'renamed')
+        base = self.commit()
+        return [self.pr(1, 'edit', head, 'develop', base)]
+
+    def test_restack_that_drops_a_change_is_unclean(self):
+        prs = self.dropped_by_restack()
+        with self.assertRaisesRegex(UncleanStack, r'PR #1 dropped its change to file'):
+            verify(self.repo, prs, 'Cacti/spine')
+        self.assertEqual(self.exit_status(json.dumps(prs)), UNCLEAN_STACK_EXIT)
 
     def test_empty_stack(self):
         self.assertEqual(verify(self.repo, [], 'Cacti/spine')['dependency_order'], [])
