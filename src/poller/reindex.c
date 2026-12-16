@@ -101,6 +101,23 @@ bool parse_uptime(const char *text, unsigned long long *ticks) {
 	return TRUE;
 }
 
+/* Uptime Goes Backwards read the uptime this poll, so record it on the
+ * Device as a light, automatic --mibs refresh. */
+static void record_device_uptime(const reindex_evaluation_t *evaluation, host_t *host, const char *sysUptime) {
+	unsigned long long ticks;
+	char query[BUFSIZE];
+
+	if (evaluation->work->host_thread != 1 || !parse_uptime(sysUptime, &ticks)) return;
+
+	host->system.snmp_sysUpTimeInstance = ticks;
+	snprintf(query, sizeof(query), "UPDATE host SET snmp_sysUpTimeInstance='%llu' WHERE id='%i'", ticks, host->id);
+	db_insert(evaluation->local, LOCAL, query);
+
+	if (set.poller.poller_id > 1 && set.poller.mode == REMOTE_ONLINE) {
+		db_insert(evaluation->remote, REMOTE, query);
+	}
+}
+
 static char *poll_reindex_snmp(host_t *host, reindex_t *reindex, int host_thread, char *sysUptime, bool *unavailable) {
 	if (host->snmp.session == NULL) {
 		*unavailable = TRUE;
@@ -333,6 +350,7 @@ bool poll_host_reindex(host_t *host, reindex_t *reindex, const char *query,
 			if (evaluate_reindex_assertion(evaluation, reindex, value)) previous_assert_failure = TRUE;
 			SPINE_FREE(value);
 		}
+		record_device_uptime(evaluation, host, sysUptime);
 		db_free_result(result);
 	}
 	/* Item polling opens a new session after reindex work has finished. */
