@@ -55,6 +55,7 @@ The Cacti Group | spine
 -issue: New Strict_Mode setting normalizes poll results before storage ("12 abc" is stored as 12, "FF" as 255 and "0x10" as U) and exits non-zero after a failed output write, final push, poller_time update or poll timeout; the default keeps the 1.2.31 values and exit status (#664)
 -issue: SIGINT, SIGQUIT and SIGBUS now terminate the poller (#664)
 -issue: SQL errors are logged with the error number, SQLSTATE and a statement label (verb and table), never the server's message or the statement text (#664)
+-issue: Record the uptime an Uptime Goes Backwards check reads on the Device every poll, on the main server too from a Remote Data Collector, as a light automatic --mibs refresh
 
 1.2.31
 -issue#365: Removed Backtrace Support due to lack of OS support

@@ -1000,6 +1000,8 @@ void poll_host(int device_counter, int host_id, int host_thread, int host_data_i
 
 	/* do the reindex check for this host if not script based */
 	if ((!host->ignore_host) && (host_id)) {
+		sysUptime[0] = '\0';
+
 		if ((result = db_query(mysql, LOCAL, query4)) != 0) {
 			num_rows = mysql_num_rows(result);
 
@@ -1398,6 +1400,20 @@ void poll_host(int device_counter, int host_id, int host_thread, int host_data_i
 		} else {
 			SPINE_LOG(("Device[%i] HT[%i] ERROR: RECACHE Query Returned Null Result!", host->id, host_thread));
 			output_failed = TRUE;
+		}
+
+		/* Uptime Goes Backwards read the uptime this poll, so record it on the
+		 * Device as a light, automatic --mibs refresh */
+		if (host_thread == 1 && parse_uptime(sysUptime, &curr_uptime)) {
+			host->snmp_sysUpTimeInstance = curr_uptime;
+
+			snprintf(update_sql, BIG_BUFSIZE, "UPDATE host SET snmp_sysUpTimeInstance='%llu' WHERE id='%i'", curr_uptime, host->id);
+
+			db_insert(mysql, LOCAL, update_sql);
+
+			if (set.poller_id > 1 && set.mode == REMOTE_ONLINE) {
+				db_insert(mysqlr, REMOTE, update_sql);
+			}
 		}
 
 		/* close the host snmp session, we will create again momentarily */
