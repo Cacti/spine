@@ -1409,10 +1409,10 @@ void poll_host(int device_counter, int host_id, int host_thread, int host_data_i
 
 			snprintf(update_sql, BIG_BUFSIZE, "UPDATE host SET snmp_sysUpTimeInstance='%llu' WHERE id='%i'", curr_uptime, host->id);
 
-			db_insert(mysql, LOCAL, update_sql);
+			if (!db_insert(mysql, LOCAL, update_sql)) output_failed = TRUE;
 
 			if (set.poller_id > 1 && set.mode == REMOTE_ONLINE) {
-				db_insert(mysqlr, REMOTE, update_sql);
+				if (!db_insert(mysqlr, REMOTE, update_sql)) output_failed = TRUE;
 			}
 		}
 
