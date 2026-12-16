@@ -80,6 +80,7 @@ static void run_uptime_cache_case(MYSQL *mysql) {
 	assert(db_insert(mysql, LOCAL, "DELETE FROM poller_output_boost WHERE local_data_id=801"));
 	/* Different query IDs prevent the first assertion's shortcut skipping row2. */
 	assert(db_insert(mysql, LOCAL, "INSERT INTO poller_reindex(host_id,data_query_id,action,op,assert_value,arg1) VALUES (45,7,0,'>','0','.1.3.6.1.2.1.1.3.0'),(45,8,0,'>','0','.1.3.6.1.6.3.10.2.1.3.0')"));
+	assert(db_insert(mysql, LOCAL, "UPDATE host SET snmp_sysUpTimeInstance=0 WHERE id=45"));
 	reindex_test_work_t *work = calloc(1, sizeof(*work));
 	assert(work != NULL);
 	work->thread.host_id = 45;
@@ -100,6 +101,8 @@ static void run_uptime_cache_case(MYSQL *mysql) {
 	assert(db_pool_local[0].free && spine_permits_available(&available_scripts) == 2);
 	assert(reindex_count(mysql, "SELECT COUNT(*) FROM poller_command WHERE poller_id=1 AND action=1 AND command IN ('45:7','45:8')") == 2);
 	assert(reindex_count(mysql, "SELECT COUNT(*) FROM poller_reindex WHERE host_id=45 AND assert_value REGEXP '^[0-9]+$' AND CAST(assert_value AS UNSIGNED)>0") == 2);
+	/* Without --mibs, the uptime read for the assertion still reaches the Device. */
+	assert(reindex_count(mysql, "SELECT COUNT(*) FROM host WHERE id=45 AND snmp_sysUpTimeInstance>0") == 1);
 	/* A failed assertion on an uptime OID means the counters reset, so the
 	 * cycle's samples are discarded as a spike. */
 	assert(reindex_count(mysql, "SELECT COUNT(*) FROM poller_output WHERE local_data_id=801 AND output='U'") == 1);
