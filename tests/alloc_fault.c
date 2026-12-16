@@ -1,5 +1,5 @@
 /* SPDX-License-Identifier: GPL-2.0-or-later
- * Copyright (C) 2026 The Cacti Group
+ * Copyright (C) 2004-2026 The Cacti Group
  * Linked only into the integration-test executable, never into Spine. */
 #include "common.h"
 #include "spine.h"
