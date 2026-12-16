@@ -249,6 +249,8 @@ void poll_host(int device_counter, int host_id, int host_thread, int host_data_i
 	int posuffix_len = 0;
 
 	char sysUptime[BUFSIZE];
+	unsigned long long hrUptime = 0;
+	int hrUptime_found = FALSE;
 	int  uptime_use_engine_oid = FALSE; /* pins uptime-goes-backward checks to the seconds granularity engine OID once found */
 	/* holds a row with both string values escaped, each up to twice its size */
 	char result_string[RESULTS_BUFFER * 2 + DBL_BUFSIZE + SMALL_BUFSIZE];
@@ -1000,6 +1002,9 @@ void poll_host(int device_counter, int host_id, int host_thread, int host_data_i
 
 	/* do the reindex check for this host if not script based */
 	if ((!host->ignore_host) && (host_id)) {
+		sysUptime[0] = '\0';
+		hrUptime_found = FALSE;
+
 		if ((result = db_query(mysql, LOCAL, query4)) != 0) {
 			num_rows = mysql_num_rows(result);
 
@@ -1125,6 +1130,11 @@ void poll_host(int device_counter, int host_id, int host_thread, int host_data_i
 									}
 								} else {
 									poll_result = snmp_get(host, reindex->arg1);
+
+									/* hrSystemUptime, the system rather than the agent uptime */
+									if (strstr(reindex->arg1, ".1.3.6.1.2.1.25.1.1.0") && parse_uptime(poll_result, &hrUptime)) {
+										hrUptime_found = TRUE;
+									}
 								}
 
 								if (is_debug_device(host->id)) {
@@ -1398,6 +1408,26 @@ void poll_host(int device_counter, int host_id, int host_thread, int host_data_i
 		} else {
 			SPINE_LOG(("Device[%i] HT[%i] ERROR: RECACHE Query Returned Null Result!", host->id, host_thread));
 			output_failed = TRUE;
+		}
+
+		/* Uptime Goes Backwards read the uptime this poll, so record it on the
+		 * Device as a light, automatic --mibs refresh.  Prefer the agent uptime,
+		 * as --mibs does, and fall back to the system uptime. */
+		if (!parse_uptime(sysUptime, &curr_uptime) && hrUptime_found) {
+			curr_uptime = hrUptime;
+			snprintf(sysUptime, BUFSIZE, "%llu", hrUptime);
+		}
+
+		if (host_thread == 1 && parse_uptime(sysUptime, &curr_uptime)) {
+			host->snmp_sysUpTimeInstance = curr_uptime;
+
+			snprintf(update_sql, BIG_BUFSIZE, "UPDATE host SET snmp_sysUpTimeInstance='%llu' WHERE id='%i'", curr_uptime, host->id);
+
+			if (!db_insert(mysql, LOCAL, update_sql)) output_failed = TRUE;
+
+			if (set.poller_id > 1 && set.mode == REMOTE_ONLINE) {
+				if (!db_insert(mysqlr, REMOTE, update_sql)) output_failed = TRUE;
+			}
 		}
 
 		/* close the host snmp session, we will create again momentarily */
