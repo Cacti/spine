@@ -1,0 +1,8 @@
+# Store every text file with LF line endings. configure, bootstrap and the
+# shell scripts fail under /bin/sh when a Windows checkout gives them CRLF.
+# Releases are built with `make dist`, not `git archive`, so nothing here is
+# marked export-ignore.
+* text=auto eol=lf
+
+# Fuzz corpus inputs are raw bytes; keep them byte-identical.
+tests/fuzz/corpus/** binary
