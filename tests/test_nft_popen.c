@@ -1,5 +1,5 @@
 /* SPDX-License-Identifier: GPL-2.0-or-later
- * Copyright (C) 2026 The Cacti Group
+ * Copyright (C) 2004-2026 The Cacti Group
  * Exercise the production process implementation with real children. Only
  * waitpid/clock and thread-start failures are injected at their API boundaries. */
 #include "common.h"
