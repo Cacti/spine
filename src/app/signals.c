@@ -69,13 +69,15 @@ static void start_termination_coordinator(void) {
 	if (flags < 0 || fcntl(termination_pipe[1], F_SETFL, flags | O_NONBLOCK) < 0) {
 		die("ERROR: Unable to make termination notification nonblocking");
 	}
+	/* Set before the thread starts, so a handler that runs on it sees the value. */
+	termination_write_fd = termination_pipe[1];
 	error = pthread_create(&termination_thread, NULL, termination_coordinator, NULL);
 	if (error != 0) {
+		termination_write_fd = -1;
 		errno = error;
 		die("ERROR: Unable to start termination coordinator");
 	}
 	termination_started = TRUE;
-	termination_write_fd = termination_pipe[1];
 }
 
 static void stop_termination_coordinator(void) {

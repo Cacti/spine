@@ -29,8 +29,9 @@ The dedicated Git-enabled workflow runs the seven tool contracts and live
 stack audit on PR updates and `develop` pushes. These review-tool tests are
 separate from production `make check`, so release and older distro builds do
 not acquire a Git 2.38 dependency. On a pull request the audit covers that PR and the open
-PRs it is stacked on (`--pull-request`); a push to `develop` audits every open stack. Its artifact records
-exact revisions, dependency order and result trees. Repeat after restacking.
+PRs it is stacked on (`--pull-request`); a push to `develop` audits every open
+stack and reports an unclean one as a warning, because those PRs are not part
+of the pushed commit. An audit that cannot complete still fails. Its artifact records exact revisions, dependency order and result trees. Repeat after restacking.
 
 Before squash-merging a parent, record its old head and preserve a local ref.
 After the merge, fetch `develop`, replay only the dependent PR's own commits

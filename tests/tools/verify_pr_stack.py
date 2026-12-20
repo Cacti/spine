@@ -9,11 +9,21 @@ from pathlib import Path
 import re
 import shutil
 import subprocess
+import sys
 import tempfile
+
+
+# Exit status when the open pull requests do not form clean stacks. Every other
+# failure, such as a failed GitHub request, means the audit did not complete.
+UNCLEAN_STACK_EXIT = 3
 
 
 class StackError(RuntimeError):
     pass
+
+
+class UncleanStack(StackError):
+    """The open pull requests conflict or depend on a missing branch."""
 
 
 def run(command, **kwargs):
@@ -23,11 +33,19 @@ def run(command, **kwargs):
     return result.stdout.strip()
 
 
+def branch_key(pr, side):
+    """Identify a branch; GitHub reports no repository once a fork is deleted."""
+    repository = pr[side]['repo']
+    if repository is None:
+        return (None, pr['number'])
+    return (repository['full_name'], pr[side]['ref'])
+
+
 def order_prs(prs, root, other_roots=()):
     numbers, heads = set(), set()
     for pr in prs:
         number = pr['number']
-        head = (pr['head']['repo']['full_name'], pr['head']['ref'])
+        head = branch_key(pr, 'head')
         if number in numbers or head in heads:
             raise StackError('Duplicate PR or head branch')
         numbers.add(number)
@@ -38,12 +56,12 @@ def order_prs(prs, root, other_roots=()):
     pending, ordered, available = list(prs), [], {root, *other_roots}
     while pending:
         ready = [pr for pr in pending if
-                 (pr['base']['repo']['full_name'], pr['base']['ref']) in available]
+                 branch_key(pr, 'base') in available]
         if not ready:
-            raise StackError('Disconnected or cyclic PR dependencies')
+            raise UncleanStack('Disconnected or cyclic PR dependencies')
         for pr in sorted(ready, key=lambda pr: pr['number']):
             ordered.append(pr)
-            available.add((pr['head']['repo']['full_name'], pr['head']['ref']))
+            available.add(branch_key(pr, 'head'))
             pending.remove(pr)
     return ordered
 
@@ -56,8 +74,8 @@ def group_stacks(prs, repository, branches):
     owners = {root: root[1] for root in roots}
     groups = {branch: [] for branch in branches}
     for pr in ordered:
-        base = (pr['base']['repo']['full_name'], pr['base']['ref'])
-        head = (pr['head']['repo']['full_name'], pr['head']['ref'])
+        base = branch_key(pr, 'base')
+        head = branch_key(pr, 'head')
         branch = owners[base]
         groups[branch].append(pr)
         owners[head] = branch
@@ -75,22 +93,30 @@ def blob_at(git, revision, path):
         return None
 
 
-def scope_to_pull_request(groups, number):
-    """Keep only the PR and the open PRs it is stacked on, in dependency order."""
-    for root, ordered in groups.items():
-        by_head = {(pr['head']['repo']['full_name'], pr['head']['ref']): pr for pr in ordered}
-        selected = next((pr for pr in ordered if pr['number'] == number), None)
-        if selected is None:
+def scope_to_pull_request(prs, number, roots):
+    """Keep only the PR and the open PRs it is stacked on."""
+    chain = [pr for pr in prs if pr['number'] == number]
+    if not chain:
+        raise StackError(f'Pull request #{number} is not open')
+    for child in chain:
+        base = branch_key(child, 'base')
+        if base in roots:
             continue
-        chain = [selected]
-        while True:
-            parent = by_head.get((selected['base']['repo']['full_name'], selected['base']['ref']))
-            if parent is None:
-                break
-            chain.insert(0, parent)
-            selected = parent
-        return root, chain
-    raise StackError(f'Pull request #{number} is not in an open stack')
+        chain.extend(pr for pr in prs if pr not in chain and
+                     branch_key(pr, 'head') == base)
+    return chain
+
+
+def merge_tree(git_dir, base, head, number):
+    """Return the merged tree; Git exits with status 1 only for a conflict."""
+    result = subprocess.run(['git', '--git-dir=' + str(git_dir), 'merge-tree', '--write-tree', base, head],
+                            text=True, capture_output=True, check=False)
+    if result.returncode == 0:
+        return result.stdout.splitlines()[0]
+    detail = result.stderr.strip() or result.stdout.strip()
+    if result.returncode == 1 and result.stdout:
+        raise UncleanStack(f'PR #{number} does not merge cleanly:\n{detail}')
+    raise StackError(detail)
 
 
 def verify(source, prs, repository, root_branch='develop', fetch=False):
@@ -141,7 +167,7 @@ def verify(source, prs, repository, root_branch='develop', fetch=False):
             # Check the existing PR independently, then replay its complete delta
             # on the simulated squashed parent. Ordinary merges retain ancestry;
             # squash merges require this explicit restacking step.
-            direct_tree = git('merge-tree', '--write-tree', base, head).splitlines()[0]
+            direct_tree = merge_tree(git_dir, base, head, pr['number'])
             ancestor = git('merge-base', base, head)
             # Give the current result tree an ephemeral parent at the original
             # delta boundary, forcing that three-way base on Git 2.38+ without
@@ -149,7 +175,7 @@ def verify(source, prs, repository, root_branch='develop', fetch=False):
             # ancestry is never retained by the resulting squash commit.
             pivot = synthetic(git('rev-parse', current + '^{tree}'), ancestor,
                               f'Unpublished replay pivot for PR #{pr["number"]}')
-            tree = git('merge-tree', '--write-tree', pivot, head).splitlines()[0]
+            tree = merge_tree(git_dir, pivot, head, pr['number'])
             # A restack must carry every path the PR changes: a path in the
             # direct delta that the replay left alone must already match the
             # head, otherwise the delta was dropped without a textual conflict.
@@ -158,7 +184,7 @@ def verify(source, prs, repository, root_branch='develop', fetch=False):
             restacked_paths = changed_paths(git, parent_tree, tree)
             for path in sorted(direct_paths - restacked_paths):
                 if blob_at(git, tree, path) != blob_at(git, head, path):
-                    raise StackError(f'Restack of PR #{pr["number"]} dropped its change to {path}')
+                    raise UncleanStack(f'Restack of PR #{pr["number"]} dropped its change to {path}')
             current = synthetic(tree, current,
                                 f'Unpublished squash/restack simulation of PR #{pr["number"]}')
             results.append({'number': pr['number'], 'base_sha': base, 'head_sha': head,
@@ -195,10 +221,16 @@ def main():
             pages = json.loads(run(['gh', 'api', '--paginate', '--slurp',
                                     f'repos/{args.repository}/pulls?state=open&per_page=100']))
             prs = [pr for page in pages for pr in page]
-        groups = group_stacks(prs, args.repository, [args.root, *args.other_root])
+        branches = [args.root, *args.other_root]
         if args.pull_request is not None:
-            root, chain = scope_to_pull_request(groups, args.pull_request)
-            report = verify(args.source, chain, args.repository, root, args.fetch)
+            # Scope first: grouping rejects any PR whose base is missing, even
+            # one this pull request does not depend on.
+            prs = scope_to_pull_request(prs, args.pull_request,
+                                        [(args.repository, branch) for branch in branches])
+        groups = group_stacks(prs, args.repository, branches)
+        if args.pull_request is not None:
+            root = next(branch for branch in branches if groups[branch])
+            report = verify(args.source, groups[root], args.repository, root, args.fetch)
         else:
             report = verify(args.source, groups[args.root], args.repository, args.root, args.fetch)
             if args.other_root:
@@ -208,6 +240,9 @@ def main():
 
     except (StackError, KeyError, TypeError, ValueError) as error:
         args.output.write_text(json.dumps({'all_clean': False, 'error': str(error)}, indent=2) + '\n')
+        if isinstance(error, UncleanStack):
+            print(error, file=sys.stderr)
+            raise SystemExit(UNCLEAN_STACK_EXIT) from error
         raise SystemExit(str(error)) from error
     args.output.write_text(json.dumps(report, indent=2) + '\n')
     for stack in [report, *report.get('independent_stacks', [])]:

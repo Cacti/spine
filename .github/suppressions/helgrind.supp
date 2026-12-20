@@ -14,3 +14,20 @@
    Helgrind:Misc
    fun:_Exit
 }
+
+# Net-SNMP numbers every request and message from two process-wide counters.
+# Distribution builds leave out the locks around them (--enable-reentrant), so
+# requests on different sessions race there. Spine cannot guard them without
+# serializing every SNMP request. Each session matches a reply against its own
+# requests only, but a stalled thread can set a counter back, so a session may
+# rarely reuse a recent number.
+{
+   net-snmp request id counter has no lock
+   Helgrind:Race
+   fun:snmp_get_next_reqid
+}
+{
+   net-snmp message id counter has no lock
+   Helgrind:Race
+   fun:snmp_get_next_msgid
+}
