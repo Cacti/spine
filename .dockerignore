@@ -8,7 +8,9 @@
 .github/
 .omc/
 tests/*
+!tests/contracts/
 !tests/fixtures/
+!tests/support/
 *.md
 
 # autotools and compiler output

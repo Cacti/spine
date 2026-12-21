@@ -5,26 +5,29 @@
 set -euo pipefail
 
 echo "=== cppcheck ==="
-source_list=$(mktemp)
-trap 'rm -f "$source_list"' EXIT
-find src -type f \( -name '*.c' -o -name '*.h' \) \
-  -print0 > "$source_list"
-source_files=()
-while IFS= read -r -d '' source_file; do
-  source_files+=("$source_file")
-done < "$source_list"
-if (( ${#source_files[@]} == 0 )); then
-  echo "ERROR: no C sources or headers found" >&2
-  exit 1
-fi
-cppcheck --enable=all --std=c11 --error-exitcode=1 \
-  -I. -Isrc -Ivendor/uthash \
+# Keep these options in step with the cppcheck job in .github/workflows/ci.yml.
+cppcheck \
+  --include=config/config.h \
+  --enable=all \
+  --std=c11 \
+  --error-exitcode=1 \
+  --suppress=missingInclude \
   --suppress=missingIncludeSystem \
+  --suppress=normalCheckLevelMaxBranches \
+  --suppress=checkLevelNormal \
+  --suppress=unmatchedSuppression \
   --suppress=unusedFunction \
   --suppress=checkersReport \
+  --suppress=variableScope \
+  --suppress=unreadVariable \
+  --suppress=unusedStructMember \
+  --suppress=staticFunction \
+  --suppress=constVariablePointer \
+  --suppress=redundantAssignment \
   --suppress=toomanyconfigs \
   --library=scripts/cppcheck/spine.cfg \
-  -- "${source_files[@]}" 2>&1 | tee /tmp/cppcheck.txt
+  -I. -Isrc -Ivendor/uthash \
+  src 2>&1 | tee /tmp/cppcheck.txt
 
 if [[ "${VERIFY_CPPCHECK_ONLY:-0}" == "1" ]]; then
   exit 0
@@ -33,7 +36,9 @@ fi
 echo ""
 echo "=== scan-build ==="
 make clean
-scan-build -o /tmp/scan-results --status-bugs make -j"$(nproc)" 2>&1
+# As in .github/workflows/static-analysis.yml, dead stores are left to clang-tidy.
+scan-build -o /tmp/scan-results --status-bugs \
+  -disable-checker deadcode.DeadStores make -j"$(nproc)" 2>&1
 
 echo ""
 echo "=== smoke tests ==="
