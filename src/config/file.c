@@ -169,7 +169,7 @@ int read_spine_config(const char *file) {
 	if (!set.console.stdout_notty) {
 		fprintf(stdout, "SPINE: Using spine config file [%s]\n", display_file);
 	}
-	for (;;) {
+	while (!feof(fp) && !ferror(fp)) {
 		buff[sizeof(buff) - 1] = 1;
 		if (fgets(buff, sizeof(buff), fp) == NULL) break;
 		/* config_line_complete() consumes an overlong line whole, so each

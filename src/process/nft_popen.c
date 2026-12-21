@@ -413,7 +413,7 @@ int nft_popen(const char *command, const char *type) {
 	 * write end open, so the reader never sees EOF and exec_poll() blocks to
 	 * script_timeout on a script that already answered. That is the failure the
 	 * close-on-exec work exists to prevent. */
-	if (inherit_fd != -1) {
+	if (inherit_fd >= 0) {
 		(void) close(inherit_fd);
 		inherit_fd = -1;
 	}
@@ -449,7 +449,7 @@ spawn_failed:
 	posix_spawn_file_actions_destroy(&fa);
 	if (attr_valid) posix_spawnattr_destroy(&attr);
 
-	if (inherit_fd != -1) {
+	if (inherit_fd >= 0) {
 		(void) close(inherit_fd);
 		inherit_fd = -1;
 	}

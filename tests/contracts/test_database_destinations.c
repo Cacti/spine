@@ -38,7 +38,7 @@ static void sql_log_contract(MYSQL *connection) {
 	close(saved_stdout);
 	set.logging.log_destination = destination;
 	set.logging.log_level = level;
-	rewind(capture);
+	assert(fseek(capture, 0L, SEEK_SET) == 0);
 	bytes = fread(contents, 1, sizeof(contents) - 1, capture);
 	contents[bytes] = '\0';
 	fclose(capture);
