@@ -27,7 +27,7 @@ cleanup
 "${compose[@]}" up --build -d
 
 verify_id=$("${compose[@]}" ps -qa verify)
-[ -n "$verify_id" ] || { echo "verify container was never created"; "${compose[@]}" logs --no-color; exit 1; }
+[[ -n "$verify_id" ]] || { echo "verify container was never created"; "${compose[@]}" logs --no-color; exit 1; }
 
 code=$(docker wait "$verify_id")
 
