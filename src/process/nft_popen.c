@@ -387,14 +387,17 @@ int nft_popen(const char *command, const char *type) {
 		argv[4] = command_copy;
 		argv[5] = NULL;
 	}
-retry:
-	spawn_err = posix_spawn(&pid, spawn_shell, &fa, &attr, argv, environ);
+	for (;;) {
+		spawn_err = posix_spawn(&pid, spawn_shell, &fa, &attr, argv, environ);
 
-	if (spawn_err != 0) {
+		if (spawn_err == 0) {
+			break;
+		}
+
 		if ((spawn_err == EAGAIN || spawn_err == ENOMEM) && retry_count < 3) {
 			retry_count++;
 			usleep(50000);
-			goto retry;
+			continue;
 		}
 
 		failure_errno = spawn_err;
@@ -629,6 +632,7 @@ nft_sweep_abandoned(void) {
 	int status;
 	pid_t waited;
 	int eintr_budget;
+	int wait_errno;
 
 	while (i < AbandonedCount) {
 		eintr_budget = 1000;
@@ -636,7 +640,10 @@ nft_sweep_abandoned(void) {
 			waited = waitpid(AbandonedPids[i], &status, WNOHANG);
 		} while (waited < 0 && errno == EINTR && --eintr_budget > 0);
 
-		if (waited == AbandonedPids[i] || (waited < 0 && errno == ECHILD)) {
+		/* errno is a macro with a call behind it; read it once. */
+		wait_errno = errno;
+
+		if (waited == AbandonedPids[i] || (waited < 0 && wait_errno == ECHILD)) {
 			SPINE_LOG_DEBUG(("DEBUG: Reaped abandoned script child pid %ld", (long) AbandonedPids[i]));
 			AbandonedPids[i] = AbandonedPids[AbandonedCount - 1];
 			AbandonedCount--;
