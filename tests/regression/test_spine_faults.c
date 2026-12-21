@@ -1109,9 +1109,13 @@ static void test_snmpv3_privacy_copy_failure(void) {
 	assert(close(output[1]) == 0);
 	char message[BUFSIZE] = {0};
 	size_t used = 0;
-	ssize_t count;
-	while (used < sizeof(message) - 1 && (count = read(output[0], message + used, sizeof(message) - 1 - used)) > 0) {
-		used += (size_t) count;
+	ssize_t count = 1;
+	while (used < sizeof(message) - 1 && count > 0) {
+		count = read(output[0], message + used, sizeof(message) - 1 - used);
+
+		if (count > 0) {
+			used += (size_t) count;
+		}
 	}
 	assert(close(output[0]) == 0);
 	int status;
