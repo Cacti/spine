@@ -5,7 +5,7 @@
 # | Builds with ASan + full static analysis tooling.                       |
 # +-------------------------------------------------------------------------+
 
-FROM debian:bookworm-slim@sha256:e67eeead736ff7bbe258ef088bff683635c561b1fcfefad0806c1df4ab49ce0e
+FROM debian:trixie-slim@sha256:faa19aad47c2bab02ff384beff2e98af8a452d6a089015a639b502e123d48979
 
 RUN apt-get update && apt-get install -y --no-install-recommends \
     build-essential \
@@ -34,7 +34,9 @@ COPY --chown=spine:spine docs/man/ docs/man/
 COPY --chown=spine:spine etc/ etc/
 COPY --chown=spine:spine scripts/ scripts/
 COPY --chown=spine:spine src/ src/
+COPY --chown=spine:spine tests/contracts/ tests/contracts/
 COPY --chown=spine:spine tests/fixtures/ tests/fixtures/
+COPY --chown=spine:spine tests/support/ tests/support/
 COPY --chown=spine:spine vendor/ vendor/
 
 COPY scripts/verify.sh /usr/local/bin/verify.sh
