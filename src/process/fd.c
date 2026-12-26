@@ -73,6 +73,10 @@
  * SUCH DAMAGE.
  */
 
+/* glibc declares pipe2() only with this. */
+#ifndef _GNU_SOURCE
+#define _GNU_SOURCE
+#endif
 #include "internal/common.h"
 #include "app/spine.h"
 #include "process/process_internal.h"
@@ -91,16 +95,32 @@
  *  child holds the first thread's write end, the first thread never sees EOF,
  *  and it blocks to script_timeout for a data source that answered.
  *
- *  pipe2(pdes, O_CLOEXEC) would set the flag atomically, but it needs
- *  _GNU_SOURCE on glibc and spine defines no feature macro, so the fcntl()
- *  pair stays. It leaves a window between the two calls, which is narrower
- *  than none.
+ *  pipe2() sets the flag as it creates the pipe. Without pipe2() the flag is
+ *  set afterwards, and a child spawned in between still inherits both ends.
  *
  *  \return TRUE on success, FALSE with the descriptors closed on failure
  */
 int spine_open_pipe_cloexec(int pdes[2]) {
+#ifdef HAVE_PIPE2
+	if (pipe2(pdes, O_CLOEXEC) < 0) {
+		SPINE_LOG(("ERROR: Unable to create a pipe: %s", strerror(errno)));
+
+		/* the array is unspecified after a failed pipe call; match the
+		   cloexec failure path so a shared cleanup never closes a stale number */
+		pdes[0] = -1;
+		pdes[1] = -1;
+
+		return FALSE;
+	}
+#else
 	if (pipe(pdes) < 0) {
 		SPINE_LOG(("ERROR: Unable to create a pipe: %s", strerror(errno)));
+
+		/* the array is unspecified after a failed pipe call; match the
+		   cloexec failure path so a shared cleanup never closes a stale number */
+		pdes[0] = -1;
+		pdes[1] = -1;
+
 		return FALSE;
 	}
 
@@ -119,6 +139,7 @@ int spine_open_pipe_cloexec(int pdes[2]) {
 
 		return FALSE;
 	}
+#endif
 
 	return TRUE;
 }
