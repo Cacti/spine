@@ -29,6 +29,9 @@ extern void __real_mysql_free_result(MYSQL_RES *);
 extern unsigned int __real_mysql_num_fields(MYSQL_RES *);
 extern int __real_posix_spawnattr_setpgroup(posix_spawnattr_t *, pid_t);
 extern int __real_pipe(int[2]);
+#ifdef HAVE_PIPE2
+extern int __real_pipe2(int descriptors[2], int flags);
+#endif
 extern int __real_socketpair(int, int, int, int[2]);
 extern int __real_posix_spawn(pid_t *, const char *, const posix_spawn_file_actions_t *,
 	const posix_spawnattr_t *, char *const[], char *const[]);
@@ -470,6 +473,17 @@ int __wrap_pipe(int descriptors[2]) {
 	}
 	return __real_pipe(descriptors);
 }
+
+#ifdef HAVE_PIPE2
+int __wrap_pipe2(int descriptors[2], int flags) {
+	if (pipe_failures > 0) {
+		pipe_failures--;
+		errno = EMFILE;
+		return -1;
+	}
+	return __real_pipe2(descriptors, flags);
+}
+#endif
 
 int __wrap_socketpair(int domain, int type, int protocol, int descriptors[2]) {
 	if (socketpair_failures > 0) {

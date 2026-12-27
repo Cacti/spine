@@ -55,6 +55,8 @@ static struct rlimit saved_nofile;
 static int restore_nofile;
 static int pipe_calls;
 static int fail_pipe_call;
+static int spawn_before_cloexec;
+static pid_t window_child;
 static int stdout_pipe_call;
 static int fail_file_actions_init;
 static int fail_shell_spawn;
@@ -135,6 +137,14 @@ int __wrap_fcntl(int fd, int command, ...) {
 		errno = EIO;
 		return -1;
 	}
+	if (spawn_before_cloexec && command == F_SETFD) {
+		spawn_before_cloexec = FALSE;
+		window_child = fork();
+		if (window_child == 0) {
+			execl("/bin/sleep", "sleep", "5", NULL);
+			_exit(127);
+		}
+	}
 	if (command == F_GETFD) return __real_fcntl(fd, command);
 	va_start(args, command);
 	argument = va_arg(args, int);
@@ -200,7 +210,10 @@ char *__wrap_php_readpipe(int php_process, const char *command) {
 }
 
 int __real_pipe(int descriptors[2]);
-int __wrap_pipe(int descriptors[2]) {
+#ifdef HAVE_PIPE2
+int __real_pipe2(int descriptors[2], int flags);
+#endif
+static int open_test_pipe(int descriptors[2], int flags) {
 	int result;
 
 	pipe_calls++;
@@ -208,16 +221,31 @@ int __wrap_pipe(int descriptors[2]) {
 		errno = EMFILE;
 		return -1;
 	}
+#ifdef HAVE_PIPE2
+	result = flags ? __real_pipe2(descriptors, flags) : __real_pipe(descriptors);
+#else
 	result = __real_pipe(descriptors);
+#endif
 	/* Put the write end where the script server's stdout normally sits, as
 	 * happens when a daemon starts with descriptor 1 closed. */
 	if (result == 0 && pipe_calls == stdout_pipe_call) {
 		if (dup2(descriptors[1], STDOUT_FILENO) < 0) return -1;
 		close(descriptors[1]);
 		descriptors[1] = STDOUT_FILENO;
+		if (flags && __real_fcntl(STDOUT_FILENO, F_SETFD, FD_CLOEXEC) < 0) return -1;
 	}
 	return result;
 }
+
+int __wrap_pipe(int descriptors[2]) {
+	return open_test_pipe(descriptors, 0);
+}
+
+#ifdef HAVE_PIPE2
+int __wrap_pipe2(int descriptors[2], int flags) {
+	return open_test_pipe(descriptors, flags);
+}
+#endif
 
 int __real_posix_spawn_file_actions_init(posix_spawn_file_actions_t *actions);
 int __wrap_posix_spawn_file_actions_init(posix_spawn_file_actions_t *actions) {
@@ -961,6 +989,40 @@ static void test_nft_write_collision_cloexec_failure_is_clean(void **state) {
 	assert_nft_collision_failure_is_clean("w", FALSE, TRUE);
 }
 
+#ifdef HAVE_PIPE2
+/* Another thread can start a script at any moment. The wrapped fcntl() starts
+ * one where an unprotected pipe would be visible; that child must not keep the
+ * write end open, or the reader waits for it. */
+static void test_new_pipe_is_never_visible_to_another_child(void **state) {
+	int pdes[2];
+	int ready;
+	int read_flags;
+	int write_flags;
+	struct pollfd reader = {0};
+
+	(void) state;
+	window_child = 0;
+	spawn_before_cloexec = TRUE;
+	ready = spine_open_pipe_cloexec(pdes);
+	spawn_before_cloexec = FALSE;
+	assert_true(ready);
+	read_flags = fcntl(pdes[0], F_GETFD);
+	write_flags = fcntl(pdes[1], F_GETFD);
+	close(pdes[1]);
+	reader.fd = pdes[0];
+	reader.events = POLLIN;
+	ready = poll(&reader, 1, 1000);
+	close(pdes[0]);
+	if (window_child > 0) {
+		(void) kill(window_child, SIGKILL);
+		(void) waitpid(window_child, NULL, 0);
+	}
+	assert_int_equal(ready, 1);
+	assert_true(reader.revents & POLLHUP);
+	assert_true(read_flags >= 0 && (read_flags & FD_CLOEXEC));
+	assert_true(write_flags >= 0 && (write_flags & FD_CLOEXEC));
+}
+#else
 static void test_cloexec_pipe_failure_releases_both_descriptors(void **state) {
 	int pdes[2] = {-2, -2};
 	int first_reused;
@@ -978,6 +1040,7 @@ static void test_cloexec_pipe_failure_releases_both_descriptors(void **state) {
 	close(first_reused);
 	close(second_reused);
 }
+#endif
 
 static void test_init_timeout_does_not_recurse(void **state) {
 	(void) state;
@@ -1726,7 +1789,11 @@ int main(void) {
 		cmocka_unit_test_setup_teardown(test_stdio_collision_cloexec_failure_is_clean, php_setup, php_teardown),
 		cmocka_unit_test_setup_teardown(test_nft_read_collision_cloexec_failure_is_clean, php_setup, php_teardown),
 		cmocka_unit_test_setup_teardown(test_nft_write_collision_cloexec_failure_is_clean, php_setup, php_teardown),
+#ifdef HAVE_PIPE2
+		cmocka_unit_test_setup_teardown(test_new_pipe_is_never_visible_to_another_child, php_setup, php_teardown),
+#else
 		cmocka_unit_test_setup_teardown(test_cloexec_pipe_failure_releases_both_descriptors, php_setup, php_teardown),
+#endif
 		cmocka_unit_test_setup_teardown(test_init_timeout_does_not_recurse, php_setup, php_teardown),
 		cmocka_unit_test_setup_teardown(test_startup_handshake_uses_script_timeout, php_setup, php_teardown),
 		cmocka_unit_test_setup_teardown(test_startup_skips_lines_before_the_banner, php_setup, php_teardown),

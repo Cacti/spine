@@ -90,7 +90,7 @@ test_spine_faults_LDFLAGS = $(AM_LDFLAGS) -Wl,--wrap=write -Wl,--wrap=sigaction 
  -Wl,--wrap=strftime -Wl,--wrap=mysql_query -Wl,--wrap=mysql_ping -Wl,--wrap=mysql_errno \
  -Wl,--wrap=mysql_real_connect -Wl,--wrap=mysql_thread_id -Wl,--wrap=mysql_store_result \
  -Wl,--wrap=mysql_num_rows -Wl,--wrap=mysql_fetch_row -Wl,--wrap=mysql_free_result -Wl,--wrap=mysql_num_fields \
- -Wl,--wrap=pipe -Wl,--wrap=socketpair -Wl,--wrap=posix_spawn -Wl,--wrap=posix_spawnattr_setpgroup \
+ -Wl,--wrap=pipe -Wl,--wrap=pipe2 -Wl,--wrap=socketpair -Wl,--wrap=posix_spawn -Wl,--wrap=posix_spawnattr_setpgroup \
  -Wl,--wrap=malloc -Wl,--wrap=calloc -Wl,--wrap=strdup \
  -Wl,--wrap=snmp_sess_open -Wl,--wrap=snmp_sess_close -Wl,--wrap=pthread_create -Wl,--wrap=pthread_attr_setstacksize \
  -Wl,--wrap=getuid -Wl,--wrap=geteuid -Wl,--wrap=getgid -Wl,--wrap=getegid \
@@ -234,7 +234,7 @@ tests_unit_test_process_abort_LDADD = $(CMOCKA_LIBS) $(LIBS)
 tests_unit_test_process_abort_CPPFLAGS = $(AM_CPPFLAGS)
 if HAVE_LD_WRAP
 tests_unit_test_process_abort_CPPFLAGS += -DSPINE_TEST_ABORT_FAULTS
-tests_unit_test_process_abort_LDFLAGS = -Wl,--wrap=pipe -Wl,--wrap=fcntl -Wl,--wrap=pthread_create -Wl,--wrap=read -Wl,--wrap=__read_chk -Wl,--wrap=write -Wl,--wrap=raise -Wl,--wrap=pthread_kill -Wl,--wrap=usleep -Wl,--wrap=spine_worker_set_reap
+tests_unit_test_process_abort_LDFLAGS = -Wl,--wrap=pipe -Wl,--wrap=pipe2 -Wl,--wrap=fcntl -Wl,--wrap=pthread_create -Wl,--wrap=read -Wl,--wrap=__read_chk -Wl,--wrap=write -Wl,--wrap=raise -Wl,--wrap=pthread_kill -Wl,--wrap=usleep -Wl,--wrap=spine_worker_set_reap
 endif
 
 # waitpid() failing with anything other than ECHILD/EINTR has no reachable
@@ -343,7 +343,7 @@ tests_unit_test_php_runtime_LDFLAGS = \
 	-Wl,--wrap=posix_spawn -Wl,--wrap=dup -Wl,--wrap=fcntl \
 	-Wl,--wrap=write \
 	-Wl,--wrap=posix_spawnattr_setsigdefault -Wl,--wrap=posix_spawnattr_destroy \
-	-Wl,--wrap=pipe -Wl,--wrap=posix_spawn_file_actions_init -Wl,--wrap=posix_spawnattr_init \
+	-Wl,--wrap=pipe -Wl,--wrap=pipe2 -Wl,--wrap=posix_spawn_file_actions_init -Wl,--wrap=posix_spawnattr_init \
 	-Wl,--wrap=strdup -Wl,--wrap=waitpid -Wl,--wrap=kill -Wl,--wrap=php_readpipe
 tests_unit_test_php_runtime_CPPFLAGS = $(AM_CPPFLAGS) \
 	-DPHP_TEST_SERVER_PATH='"$(abs_builddir)/tests/support/php_test_server"' \
