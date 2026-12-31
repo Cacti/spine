@@ -390,7 +390,7 @@ void poll_host(const poller_thread_t *work, int *host_errors) {
 		goto finish_poll;
 	}
 
-	const reindex_evaluation_t evaluation = {mysql, mysqlr, host, work, &errors, &spike_kill};
+	const reindex_evaluation_t evaluation = {mysql, mysqlr, host, work, &errors, &spike_kill, &output_failed};
 	poll_failed = !poll_host_reindex(host, reindex, queries.reindex, &evaluation);
 
 	/* calculate the number of poller items to poll this cycle */
@@ -416,7 +416,8 @@ void poll_host(const poller_thread_t *work, int *host_errors) {
 		poll_output_buffers_t output = write_poll_results(mysql, mysqlr, &queries, poller_items, rows_processed, host_time);
 		query3 = output.output;
 		query12 = output.boost;
-		output_failed = output.failed;
+		/* Keep a failure the reindex checks already recorded. */
+		if (output.failed) output_failed = TRUE;
 	}
 
 	complete_poll_host(mysql, &queries, work, &error_context, output_failed, poll_failed, poll_time);

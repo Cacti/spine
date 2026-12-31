@@ -55,6 +55,8 @@ static struct {
 	int query_count;
 	int completion_queries;
 	int completion_queries_locked;
+	const char *fail_insert;
+	int fail_insert_type;
 	int session_fail_at;
 	bool multi_ignores_host;
 	bool drop_leases;
@@ -185,9 +187,10 @@ MYSQL_RES *__wrap_db_query(MYSQL *mysql, int type, const char *query) {
 
 int __wrap_db_insert(MYSQL *mysql, int type, const char *query) {
 	(void) mysql;
-	(void) type;
 	capture(query);
 	observe_completion(query);
+	if (fake.fail_insert != NULL && type == fake.fail_insert_type &&
+		strncmp(query, fake.fail_insert, strlen(fake.fail_insert)) == 0) return FALSE;
 	apply_reindex_update(query);
 	return TRUE;
 }
@@ -589,6 +592,59 @@ static void test_script_reindex_and_completion(void **state) {
 	assert_int_equal(fake.completion_queries_locked, 0);
 }
 
+/* A failed uptime write is an output failure: the items are collected, the
+ * device is left incomplete, the schedule is held and the run reports failure. */
+static void test_failed_uptime_write_collects_items_and_holds_schedule(void **state) {
+	(void) state;
+	static const struct {
+		const char *label;
+		const char *statement;
+		int type;
+	} cases[] = {
+		{"uptime, local", "UPDATE host SET snmp_sysUpTimeInstance", LOCAL},
+		{"uptime, main server", "UPDATE host SET snmp_sysUpTimeInstance", REMOTE},
+	};
+	for (size_t i = 0; i < sizeof(cases) / sizeof(cases[0]); i++) {
+		poller_thread_t work = {0};
+		poller_thread_t *device = &work;
+		int errors = 0;
+
+		setup(NULL);
+		set.poller.active_profiles = 2;
+		if (cases[i].type == REMOTE) {
+			set.poller.poller_id = 2;
+			set.poller.mode = REMOTE_ONLINE;
+		}
+		set_host("regression", "5", AVAIL_NONE);
+		add_reindex(POLLER_ACTION_SNMP, "<", "100", ".1.3.6.1.2.1.1.3.0");
+		fake.engine_uptime = "1";
+		add_script_item("601", "a", "/usr/bin/printf 123");
+		fake.fail_insert = cases[i].statement;
+		fake.fail_insert_type = cases[i].type;
+
+		work.host_id = 47;
+		work.host_thread = 1;
+		work.host_threads = 1;
+		work.host_time_double = get_time_as_double();
+		STRNCOPY(work.host_time, "1791158400");
+		details = &device;
+		set.exit.exit_code = EXIT_SUCCESS;
+		poll_host(&work, &errors);
+		details = NULL;
+
+		print_message("%s: selected=%d output_failed=%d poll_failed=%d\n", cases[i].label,
+			fake.item_query[0] != '\0', work.output_failed, work.poll_failed);
+		assert_true(fake.item_query[0] != '\0');
+		assert_int_equal(captured("(601, 'a'"), 1);
+		assert_false(work.poll_failed);
+		assert_true(work.output_failed);
+		assert_false(work.complete);
+		assert_int_equal(set.exit.exit_code, EXIT_FAILURE);
+		assert_int_equal(captured("UPDATE host SET polling_time"), 1);
+		assert_int_equal(captured("UPDATE poller_item SET rrd_next_step"), 0);
+	}
+}
+
 /* sysUpTimeInstance takes the engine time in ticks when both OIDs read, and
  * ignores an uptime that is not a whole non-negative number. */
 static void test_system_uptime(void **state) {
@@ -822,6 +878,7 @@ int main(void) {
 		cmocka_unit_test_setup(test_uptime_baseline_survives_unknown, setup),
 		cmocka_unit_test_setup(test_script_reindex_and_completion, setup),
 		cmocka_unit_test_setup(test_system_uptime, setup),
+		cmocka_unit_test_setup(test_failed_uptime_write_collects_items_and_holds_schedule, setup),
 		cmocka_unit_test_setup(test_invalid_snmp_value_is_reported_and_discarded, setup),
 		cmocka_unit_test_setup(test_values_of_an_ignored_device_are_unknown, setup),
 		cmocka_unit_test_setup(test_empty_script_commands_are_skipped, setup),

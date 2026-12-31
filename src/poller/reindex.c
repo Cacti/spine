@@ -331,7 +331,6 @@ bool poll_host_reindex(host_t *host, reindex_t *reindex, const char *query,
 	if (host->ignore_host || evaluation->work->host_id == 0) return TRUE;
 	int thread = evaluation->work->host_thread;
 	MYSQL_RES *result = db_query(evaluation->local, LOCAL, query);
-	bool uptime_recorded = TRUE;
 	if (result == NULL) {
 		SPINE_LOG(("Device[%i] HT[%i] ERROR: RECACHE Query Returned Null Result!", host->id, thread));
 	} else {
@@ -364,7 +363,10 @@ bool poll_host_reindex(host_t *host, reindex_t *reindex, const char *query,
 			if (evaluate_reindex_assertion(evaluation, reindex, value)) previous_assert_failure = TRUE;
 			SPINE_FREE(value);
 		}
-		uptime_recorded = record_device_uptime(evaluation, host, sysUptime, hrUptime_found ? &hrUptime : NULL);
+		/* A lost write is not a lost device: the items are still polled. */
+		if (!record_device_uptime(evaluation, host, sysUptime, hrUptime_found ? &hrUptime : NULL)) {
+			*evaluation->output_failed = TRUE;
+		}
 		db_free_result(result);
 	}
 	/* Item polling opens a new session after reindex work has finished. */
@@ -372,5 +374,5 @@ bool poll_host_reindex(host_t *host, reindex_t *reindex, const char *query,
 		snmp_host_cleanup(host->snmp.session);
 		host->snmp.session = NULL;
 	}
-	return result != NULL && uptime_recorded;
+	return result != NULL;
 }
