@@ -55,6 +55,7 @@ typedef struct {
 	const poller_thread_t *work;
 	int *errors;
 	int *spike_kill;
+	bool *output_failed;
 } reindex_evaluation_t;
 
 
